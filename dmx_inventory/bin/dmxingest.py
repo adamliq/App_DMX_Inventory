@@ -82,6 +82,7 @@ class DmxIngestCommand(EventingCommand):
             client = StaticClient({self.object_type: objects})
             if self.dry_run:
                 for record in collector.preview(client, [self.object_type], config):
+                    record.update(auth_mode=AUTH_MODE, method=METHOD)
                     yield _row(record)
                 return
             writer = EventWriter(sa.make_submit(local, config.get("collector", "index")),

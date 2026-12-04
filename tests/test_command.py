@@ -93,6 +93,7 @@ def test_dry_run_returns_objects_and_writes_nothing(fake_sa, tmp_path):
     rows = run_command(["dry_run=t", "types=destinations"], tmp_path)
     assert len(rows) == 4
     assert {r["object_type"] for r in rows} == {"destination"}
+    assert {r["method"] for r in rows} == {"token + user"}
     assert "SUPERSECRETVALUE" not in repr(rows)
     assert fake_sa["submit"].posts == [] and fake_sa["kv"] == {}
 

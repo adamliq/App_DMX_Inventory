@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.8.0 built (seven collection methods), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
+| **Status** | v0.9.0 built (collection methods on the test screen), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
 | **Date** | 2026-11-09 |
 | **Source** | *Splunk Cloud Ingest Processor (DMX): Inventory & App Integration Handover*; *Splunk Cloud Ingest Processor pipeline inventory* (engineering handover, 4 Dec 2026) |
 | **Target platform** | Splunk Cloud Platform, **Victoria experience**, with **Ingest Processor** enabled, **clustered search heads** (all confirmed) |
@@ -546,4 +546,14 @@ cloud service API (undocumented for this, unreachable from the search head).
 Still unverified on a stack: which of the search-head methods the API
 accepts, whether `rest` can parse its responses, and the `nobody`
 user context in the `dmx_api_data` macro.
+
+### v0.9.0: collection methods on the Connection test page
+
+- One dry-run panel per search-head method: `dmxcollect` with the stored
+  token, as the current user, and with automatic fallback; `rest` +
+  `dmxingest` for pipelines and destinations; and `dmxingest` on a built-in
+  sample object. Each shows pass/warn/fail, the object count, the method
+  used and any error. All use `dry_run=t`, so the page never writes.
+- Commands for the two outside-Splunk methods.
+- Dry-run rows now carry `method` and `auth_mode`.
 

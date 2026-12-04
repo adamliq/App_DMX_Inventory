@@ -105,6 +105,7 @@ def test_dry_run_and_flat_rows(fake, tmp_path):
              "config": '{"bucket": "b", "secretAccessKey": "SUPERSECRETVALUE"}'}]
     out = run_ingest(["object_type=destinations", "dry_run=t"], rows, tmp_path)
     assert out[0]["object_id"] == "d1" and "SUPERSECRETVALUE" not in repr(out)
+    assert out[0]["method"] == "spl search results"
     assert fake["submit"].posts == [] and fake["kv"] == {}
 
 

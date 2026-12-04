@@ -66,6 +66,7 @@ class DmxCollectCommand(GeneratingCommand):
 
             if self.dry_run:
                 for record in collector.preview(client, types, config):
+                    record.update(auth_mode=auth_mode, method=method)
                     yield _row(record)
                 return
 

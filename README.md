@@ -88,9 +88,9 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
 2. **Create the role** `dmx_inventory_user` (inherits `user`, search access to
    `dmx_inventory`) for people who should see the dashboards.
 3. **Upload the app.** The ready-built package is
-   [`releases/dmx_inventory-0.8.0.spl`](releases/dmx_inventory-0.8.0.spl):
+   [`releases/dmx_inventory-0.9.0.spl`](releases/dmx_inventory-0.9.0.spl):
    ```bash
-   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.8.0.spl
+   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.9.0.spl
    ```
    or *Apps > Manage Apps > Upload app*. Upload runs Splunk's vetting.
 4. **Optional: store a service-account token.** There's no compulsory setup:
@@ -227,6 +227,10 @@ one you use. Use one method at a time for a given object type.
 | 6 | `scripts/dmx_collect_remote.py` | Token on port 8089 | Workstation, jump host or CI job | Python 3.8+, IP on the `search-api` allow list |
 | 7 | `scripts/dmx_collect_remote.py --from-dir` | Files saved from the browser links or the Phase 0 probe | Anywhere | The exported `<type>.json` files |
 
+The Connection test page tests methods 1 to 5 as dry runs (one panel each,
+with the number of objects fetched and pass or fail; nothing is written)
+and shows the commands for methods 6 and 7.
+
 The remote script can send events three ways: `--output splunk` (port 8089,
 default), `--output hec` (HTTP Event Collector, `DMX_HEC_TOKEN`), or
 `--output files` (writes `<sourcetype>.ndjson` to upload with *Add Data*).
@@ -309,7 +313,7 @@ pip install -r requirements-dev.txt
 pytest -q tests                        # no Splunk needed; probe tests need pwsh
 python3 tools/build_dashboards.py      # regenerate Dashboard Studio views
 python3 tools/package.py              # rebuild releases/dmx_inventory-<version>.spl
-splunk-appinspect inspect releases/dmx_inventory-0.8.0.spl --mode precert --included-tags cloud
+splunk-appinspect inspect releases/dmx_inventory-0.9.0.spl --mode precert --included-tags cloud
 ```
 
 Tests cover parsing, secret scrubbing, diffing, the lock, the chunked
