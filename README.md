@@ -86,9 +86,9 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
 2. **Create the role** `dmx_inventory_user` (inherits `user`, search access to
    `dmx_inventory`) for people who should see the dashboards.
 3. **Upload the app.** The ready-built package is
-   [`releases/dmx_inventory-0.6.0.spl`](releases/dmx_inventory-0.6.0.spl):
+   [`releases/dmx_inventory-0.7.0.spl`](releases/dmx_inventory-0.7.0.spl):
    ```bash
-   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.6.0.spl
+   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.7.0.spl
    ```
    or *Apps > Manage Apps > Upload app*. Upload runs Splunk's vetting.
 4. **Optional: store a service-account token.** There's no compulsory setup:
@@ -151,6 +151,30 @@ needs `list_storage_passwords` (`sc_admin` has it). From a workstation:
 curl -H "Authorization: Bearer $SPLUNK_TOKEN" -o openapi.json \
   "https://<stack>.splunkcloud.com:8089/services/dmx_inventory/openapi?output_mode=json&auth=current_user"
 ```
+
+### Methods of reaching the API
+
+Splunk documents one method: a bearer token on the management port (8089)
+at `/servicesNS/<user>/dmx`, where `<user>` matches the token's user. The
+documentation doesn't mention any other. The page tests these, so you can
+see what your stack accepts:
+
+| Method | Runs from | Tested by | Documented |
+|---|---|---|---|
+| Bearer token, `:8089/servicesNS/<user>/dmx` | Search head (collector) or workstation | *Methods* table, Phase 0 probe, 8089 commands | Yes |
+| Your session instead of a token | Search head (`auth=current_user`) | *Methods* table | No |
+| User context `nobody` or `-` instead of the username | Search head | *Methods* table | No |
+| SPL `\| rest` | Search head | Two `\| rest` panels | No |
+| Splunk Web, `/en-US/splunkd/__raw/servicesNS/` | Browser, port 443 | Splunk Web buttons | No |
+| Browser on port 8089 | Browser, allow-listed IP, password login | 8089 buttons | Port yes, password login no |
+
+The *Methods* table comes from `| dmxcheck methods=t`. For each available
+credential (stored token, your session) and each user context it requests
+the OpenAPI document and the first list endpoint once. The `recommended`
+row names the best working method and the settings for
+`local/dmx_inventory.conf`, for example
+`[collector] auth = current_user; [api] base_path = /servicesNS/nobody/dmx/v1/data`.
+This part reads the stored token if there is one, even with *Run as: My user*.
 
 **Alternate path.** The same page has links that call the Data Management
 Service API directly through Splunk Web as the signed-in user, without the
@@ -219,6 +243,7 @@ it found. Add the shape in `bin/dmx_inventory_lib/client.py`, and add a real
 | `\| dmxcollect types="pipelines"` | Limit to some of `pipelines,destinations` (`datasets` if configured) |
 | `\| dmxcheck` | Connection test; one row per check, writes nothing |
 | `\| dmxcollect auth=current_user` / `\| dmxcheck auth=current_user` | Run as yourself, ignoring any stored token |
+| `\| dmxcheck methods=t` | Also try every method (token and session, each user context) and recommend settings |
 | `\| dmxcheck types="pipelines" openapi=f` | Test only some list endpoints, skip the OpenAPI document |
 
 Only `admin`/`sc_admin` can run the command or read the stored token
@@ -231,7 +256,7 @@ pip install -r requirements-dev.txt
 pytest -q tests                        # no Splunk needed; probe tests need pwsh
 python3 tools/build_dashboards.py      # regenerate Dashboard Studio views
 python3 tools/package.py              # rebuild releases/dmx_inventory-<version>.spl
-splunk-appinspect inspect releases/dmx_inventory-0.6.0.spl --mode precert --included-tags cloud
+splunk-appinspect inspect releases/dmx_inventory-0.7.0.spl --mode precert --included-tags cloud
 ```
 
 Tests cover parsing, secret scrubbing, diffing, the lock, the chunked

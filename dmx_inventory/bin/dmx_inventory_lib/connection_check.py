@@ -248,6 +248,93 @@ def run_checks(http_get, config, auth_mode, types, include_openapi=True, clock=t
     return rows
 
 
+# User contexts tried for servicesNS/<context>/dmx. Only the caller's own
+# username is documented; the others are tested because they'd remove the
+# need to resolve it.
+CONTEXTS = (("user", None), ("nobody", "nobody"), ("wildcard", "-"))
+AUTH_LABELS = {"service_account_token": "token", "current_user": "session"}
+DOCUMENTED_METHOD = ("service_account_token", "user")
+
+
+def _contexts(config, user):
+    if not config.needs_user():
+        return [("configured", None)]
+    out = []
+    for label, value in CONTEXTS:
+        if label == "user":
+            if user:
+                out.append((label, user))
+        else:
+            out.append((label, value))
+    return out
+
+
+def _settings(config, auth_mode, context, value):
+    """Settings that make the collector use this method."""
+    auth = "token" if auth_mode == "service_account_token" else "current_user"
+    parts = ["[collector] auth = %s" % auth]
+    if context in ("nobody", "wildcard"):
+        for key in ("base_path", "openapi_path"):
+            parts.append("[api] %s = %s" % (key, config.get("api", key).replace("{user}", value)))
+    else:
+        parts.append("[api] base_path unchanged (%s)" % config.get("api", "base_path"))
+    return "; ".join(parts)
+
+
+def run_method_checks(clients, config, types, clock=time.monotonic):
+    """Try every server-side method and say which one the collector should use.
+
+    ``clients`` is [(auth_mode, http_get)] for each available credential. A
+    method is a credential plus a user context in the URL. For each one the
+    OpenAPI document and the first list endpoint are requested once.
+    """
+    rows, outcomes = [], []
+    probe_type = types[0] if types else None
+    for auth_mode, http_get in clients:
+        checker = Checker(http_get, clock)
+        _, user = check_identity(checker)
+        label = AUTH_LABELS.get(auth_mode, auth_mode)
+        for context, value in _contexts(config, user):
+            name = "%s + %s" % (label, context if context != "user" else "user=%s" % user)
+            path = config.openapi_path(value)
+            o_status, payload, o_ms, o_error = checker.get_json(path)
+            o_ok = (not o_error and isinstance(payload, dict) and isinstance(payload.get("paths"), dict))
+            notes = ["openapi: %s" % ("ok, %d paths" % len(payload["paths"]) if o_ok
+                                       else o_error or "no OpenAPI 'paths'")]
+            ok_count, tried, total_ms = int(o_ok), 1, o_ms or 0
+            if probe_type:
+                l_row = check_resource(checker, config, probe_type, config.endpoint_path(probe_type, value))
+                l_ok = l_row["result"] == PASS
+                notes.append("%s: %s" % (probe_type, "ok" if l_ok else l_row["detail"]))
+                ok_count, tried, total_ms = ok_count + int(l_ok), 2, total_ms + (l_row["duration_ms"] or 0)
+            result = PASS if ok_count == tried else WARN if ok_count else FAIL
+            documented = (auth_mode, context) == DOCUMENTED_METHOD
+            detail = "%s%s: %s" % (name, " (documented)" if documented else "", "; ".join(notes))
+            rows.append(_row("method", path, result, detail, o_status, total_ms))
+            outcomes.append((result, auth_mode, context, value, name))
+
+    if not clients:
+        rows.append(_row("method", "", SKIP, "no credentials available"))
+
+    def rank(outcome):
+        result, auth_mode, context, _, _ = outcome
+        order = [c for c, _ in CONTEXTS] + ["configured"]
+        return (0 if result == PASS else 1, order.index(context),
+                0 if auth_mode == "service_account_token" else 1)
+
+    working = sorted((o for o in outcomes if o[0] in (PASS, WARN)), key=rank)
+    if working:
+        result, auth_mode, context, value, name = working[0]
+        rows.append(_row("recommended", "", INFO if result == PASS else WARN,
+                         "%s%s. Settings: %s" % (name, "" if result == PASS else " (partly working)",
+                                                 _settings(config, auth_mode, context, value))))
+    else:
+        rows.append(_row("recommended", "", FAIL,
+                         "no method reached the API from this search head; try the Splunk Web and "
+                         "port 8089 links, and check the dmx_app row"))
+    return rows
+
+
 def fetch_openapi(http_get, path):
     """Return (status, text, error) for the OpenAPI document, validated as JSON with paths."""
     try:

@@ -8,6 +8,8 @@ Usage:
     | dmxcheck types="pipelines"        limit the list endpoints checked
     | dmxcheck openapi=f                skip the OpenAPI document
     | dmxcheck auth=current_user        test as yourself, not the stored token
+    | dmxcheck methods=t                also try every method (token and session,
+                                        each user context) and recommend one
 """
 
 import os
@@ -38,6 +40,8 @@ class DmxCheckCommand(GeneratingCommand):
                      doc="Also fetch and summarise the OpenAPI document.")
     auth = Option(require=False, default=None, validate=validators.Set(*MODES),
                   doc="auto, token or current_user (default: [collector] auth).")
+    methods = Option(require=False, default=False, validate=validators.Boolean(),
+                     doc="Also try every method: stored token and your session, each user context.")
 
     def generate(self):
         info = self.metadata.searchinfo
@@ -51,14 +55,37 @@ class DmxCheckCommand(GeneratingCommand):
                 yield self._out({"step": 1, "check": "credentials", "result": "fail",
                                  "target": "storage/passwords", "detail": str(exc)})
                 return
-            for row in connection_check.run_checks(sa.make_http_get(dmx), config, auth_mode, types,
-                                                   include_openapi=self.openapi):
+            rows = connection_check.run_checks(sa.make_http_get(dmx), config, auth_mode, types,
+                                               include_openapi=self.openapi)
+            for row in rows:
                 row["auth_mode"] = auth_mode
                 yield self._out(row)
+            if self.methods:
+                for row in connection_check.run_method_checks(
+                        self._clients(local, config, info.splunkd_uri), config, types):
+                    row["step"] = len(rows) + 1
+                    rows.append(row)
+                    yield self._out(row)
         except Exception as exc:  # report, don't hide
             self.logger.error("dmxcheck failed: %s", traceback.format_exc())
             yield self._out({"step": 0, "check": "dmxcheck", "result": "fail",
                              "detail": "%s: %s" % (type(exc).__name__, exc)})
+
+    @staticmethod
+    def _clients(local, config, splunkd_uri):
+        """Every credential available: the stored token (if any) and the caller's session."""
+        clients = []
+        try:
+            token = sa.read_token(local, config.get("collector", "credential_realm"),
+                                  config.get("collector", "credential_name"))
+        except Exception:  # not allowed to read stored passwords: session only
+            token = None
+        if token:
+            service = sa.connect(splunkd_uri, bearer_token=token,
+                                 timeout=config.get_int("api", "timeout_seconds"))
+            clients.append(("service_account_token", sa.make_http_get(service)))
+        clients.append(("current_user", sa.make_http_get(local)))
+        return clients
 
     @staticmethod
     def _out(row):

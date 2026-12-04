@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.6.0 built (alternate paths via Splunk Web and port 8089), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
+| **Status** | v0.7.0 built (multiple access methods tested), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
 | **Date** | 2026-11-09 |
 | **Source** | *Splunk Cloud Ingest Processor (DMX): Inventory & App Integration Handover*; *Splunk Cloud Ingest Processor pipeline inventory* (engineering handover, 4 Dec 2026) |
 | **Target platform** | Splunk Cloud Platform, **Victoria experience**, with **Ingest Processor** enabled, **clustered search heads** (all confirmed) |
@@ -472,4 +472,50 @@ writes, so a least-privilege role is not read-only.
   the browser's host name without custom JavaScript, hence the box.
 - Needs the ACS `search-api` allow list; a browser prompts for basic
   authentication, which SSO-only users don't have.
+
+### v0.7.0: multiple access methods
+
+**Research (Splunk documentation, read 4 Dec 2026).** Pages read: the Data
+Management Service API overview for Splunk Cloud Platform and its pipelines,
+destinations, Edge Processors, data-management and initialize-workspace pages.
+
+- Base URL: `https://{splunk_host}:{splunk_port}/servicesNS/{user}/dmx`;
+  resources under `/v1/data/`; `{user}` is "the Splunk user context that
+  matches the authenticated caller".
+- Authentication: bearer token only ("All API requests require a bearer
+  token in the Authorization header"). Session keys, basic authentication,
+  Splunk Web proxy paths, `| rest`, and `nobody` or `-` as the user context
+  are not mentioned.
+- "If your environment blocks port 8089, you cannot use the Data Management
+  Service API."
+- OpenAPI: "Append /openapi/v1 to the base URL"; format and parameters not
+  stated.
+- Operations listed: pipelines (list, get, create, update, delete,
+  deployment status, apply, cancel); destinations (list only,
+  "discovery-only"); Edge Processors; sourcetype sync. Pagination and
+  request or response examples aren't in the pages read.
+- Edge Processor operations need `edit_edge_processor` and
+  `edit_data_management_edgeprocessor` (not needed for this app).
+- "API endpoints, request and response schemas, and behavior are subject to
+  change in future releases."
+
+**Consequences.** Running as the current user (session) is undocumented, so
+it's tested rather than assumed. Destinations have no detail operation, so
+binding resolution must use the list. Pipeline deployment status is a
+documented GET.
+
+**Implemented.**
+
+- `| dmxcheck methods=t`: for each available credential (stored token,
+  caller's session) and each user context (the username, `nobody`, `-`),
+  one GET of the OpenAPI document and one of the first list endpoint. A
+  `method` row each, and a `recommended` row with the settings to use. The
+  preference is: fully working, then the documented user context, then the
+  token.
+- Connection test page: *Methods* table, two `| rest` panels (native SPL
+  method), and a table of all methods with where each runs and whether it's
+  documented. The Splunk Web and port 8089 browser paths from v0.5.0 and
+  v0.6.0 are the remaining methods.
+- The collector needs no code change to use another method: `[collector]
+  auth` and `[api] base_path` / `openapi_path` select it.
 
