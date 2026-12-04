@@ -47,6 +47,7 @@ DESTINATION_REF_KEYS = ("destinations", "destinationIds", "destination_ids", "de
                         "destinationId", "outputs")
 DESTINATION_TYPE_KEYS = ("type", "kind", "destinationType", "destination_type")
 DATASET_KIND_KEYS = ("kind", "type", "datasetType", "dataset_type")
+RUNTIME_KEYS = ("runtime", "runtimeType", "runtime_type", "processorType")
 
 
 def scrub_secrets(obj):
@@ -116,15 +117,45 @@ def _destination_refs(value):
     return sorted(set(refs))
 
 
-def normalize(object_type, raw):
+def filter_runtime(items, include):
+    """Split raw objects into (kept, excluded_count, missing_runtime_count).
+
+    Objects whose runtime is not in ``include`` (e.g. EDGE) are dropped.
+    Objects with no recognisable runtime field are kept and counted.
+    """
+    wanted = {r.upper() for r in include}
+    kept, excluded, missing = [], 0, 0
+    for item in items:
+        runtime = _first(item, RUNTIME_KEYS) if isinstance(item, dict) else None
+        if runtime is None:
+            missing += 1
+            kept.append(item)
+        elif not wanted or str(runtime).upper() in wanted:
+            kept.append(item)
+        else:
+            excluded += 1
+    return kept, excluded, missing
+
+
+# Top-level fields left out of the change-detection hash: deployment state and
+# observation times change without the definition changing.
+DEFAULT_HASH_EXCLUDE = ("status", "state", "deploymentStatus", "deployment_status", "applied",
+                        "observedAt", "observed_at", "lastObserved", "health", "healthStatus")
+
+
+def normalize(object_type, raw, hash_exclude=DEFAULT_HASH_EXCLUDE):
     """Build an inventory record for one DMX object.
 
     ``object_type`` is the plural endpoint name. Returns a dict with normalized
     top-level fields, the scrubbed raw object under ``raw``, and hashes.
+    Top-level keys in ``hash_exclude`` don't affect ``content_hash`` or
+    ``field_hashes``, so a status change alone isn't reported as a change.
     """
     if not isinstance(raw, dict):
         raw = {"value": raw}
     clean = scrub_secrets(raw)
+    excluded = set(hash_exclude or ())
+    hashed = {k: v for k, v in clean.items() if k not in excluded}
 
     object_id = _first(clean, ID_KEYS)
     record = {
@@ -133,8 +164,9 @@ def normalize(object_type, raw):
         "status": _as_text(_first(clean, STATUS_KEYS)),
         "modified_time": _as_text(_first(clean, MODIFIED_TIME_KEYS)),
         "modified_by": _as_text(_first(clean, MODIFIED_BY_KEYS)),
-        "content_hash": content_hash(clean),
-        "field_hashes": field_hashes(clean),
+        "runtime": _as_text(_first(clean, RUNTIME_KEYS)),
+        "content_hash": content_hash(hashed),
+        "field_hashes": field_hashes(hashed),
         "raw_keys": sorted(clean.keys()),
     }
     if object_type == "pipelines":

@@ -9,7 +9,7 @@ from dmx_inventory_lib.config import OBJECT_TYPES, Config
 from dmx_inventory_lib.writer import EventWriter
 from fakes import FakeApi, FakeKv, FakeSubmit
 
-BASE = "/services/v2/dmx/"
+BASE = "/servicesNS/svc_dmx/dmx/v1/data/"
 
 
 class Clock:
@@ -33,7 +33,7 @@ def env():
 def run(routes, stores, types=OBJECT_TYPES, clock=None, owner="sh1:sid"):
     submit = FakeSubmit()
     config = Config()
-    event, rows = collector.run(DmxClient(FakeApi(routes), config), stores, EventWriter(submit), config,
+    event, rows = collector.run(DmxClient(FakeApi(routes), config, "svc_dmx"), stores, EventWriter(submit), config,
                                 list(types), owner, "service_account_token", now=clock or Clock())
     return event, rows, submit
 
@@ -124,13 +124,15 @@ def test_schema_drift_detected(env):
 
 def test_preview_writes_nothing_and_strips_hashes(env):
     routes, _ = env
-    rows = list(collector.preview(DmxClient(FakeApi(routes), Config()), ["destinations"]))
+    rows = list(collector.preview(DmxClient(FakeApi(routes), Config(), "svc_dmx"), ["destinations"], Config()))
     assert len(rows) == 4 and all("field_hashes" not in r for r in rows)
     assert "SUPERSECRETVALUE" not in repr(rows)
 
 
 def test_parse_types():
     assert collector.parse_types(None) == list(OBJECT_TYPES)
+    assert collector.parse_types(None, "pipelines,destinations") == ["pipelines", "destinations"]
+    assert collector.parse_types("datasets", "pipelines") == ["datasets"]
     assert collector.parse_types(" Pipelines, datasets ") == ["pipelines", "datasets"]
     with pytest.raises(ValueError):
         collector.parse_types("pipes")
@@ -138,3 +140,46 @@ def test_parse_types():
 
 def test_iso_time_matches_props_time_format():
     assert collector.iso_time(0.5) == "1970-01-01T00:00:00.500+0000"
+
+
+def test_edge_pipelines_excluded_and_counted(env):
+    routes, stores = env
+    routes = copy.deepcopy(routes)
+    items = routes[BASE + "pipelines"]["items"]
+    items[0]["runtime"] = "INGEST"
+    items[1]["runtime"] = "EDGE"
+    # items[2] has no runtime field: kept and counted
+    event, rows, submit = run(routes, stores, types=["pipelines"])
+    ids = {e["object_id"] for e in submit.events("dmx:pipeline")}
+    assert ids == {"p-001", "p-003"}
+    assert event["types"]["pipeline"]["excluded_by_runtime"] == 1
+    assert event["types"]["pipeline"]["missing_runtime"] == 1
+    assert [e["runtime"] for e in submit.events("dmx:pipeline") if e["object_id"] == "p-001"] == ["INGEST"]
+
+
+def test_runtime_filter_only_applies_to_pipelines(env):
+    routes, stores = env
+    routes = copy.deepcopy(routes)
+    for d in routes[BASE + "destinations"]["items"]:
+        d["runtime"] = "EDGE"
+    _, rows, _ = run(routes, stores, types=["destinations"])
+    assert rows[0]["object_count"] == 4
+
+
+def test_preview_reports_runtime_exclusions(env):
+    routes, _ = env
+    routes = copy.deepcopy(routes)
+    routes[BASE + "pipelines"]["items"][0]["runtime"] = "EDGE"
+    rows = list(collector.preview(DmxClient(FakeApi(routes), Config(), "svc_dmx"), ["pipelines"], Config()))
+    assert rows[0]["status"] == "info" and "1 object" in rows[0]["error"]
+    assert len(rows) == 3
+
+
+def test_status_only_change_is_not_a_config_change(env):
+    routes, stores = env
+    routes = copy.deepcopy(routes)
+    run(routes, stores, types=["pipelines"])
+    routes[BASE + "pipelines"]["items"][0]["status"] = "FAILED"
+    _, rows, submit = run(routes, stores, types=["pipelines"])
+    assert submit.events("dmx:change") == []
+    assert [e["status"] for e in submit.events("dmx:pipeline") if e["object_id"] == "p-001"] == ["FAILED"]

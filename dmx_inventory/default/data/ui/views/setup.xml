@@ -20,7 +20,8 @@
         session of whoever runs it (fine for a first test as <code>sc_admin</code>).</p>
 
         <h2>3. Test without writing anything</h2>
-        <p>Run <code>| dmxcollect dry_run=t</code> in Search. You should see one row per pipeline, destination and
+        <p>Open <a href="dmx_connection_test">Connection test</a> and click <b>Submit</b> to check the token,
+        versions, capabilities and endpoints, and download the stack's OpenAPI document. Then run <code>| dmxcollect dry_run=t</code> in Search. You should see one row per pipeline, destination and
         dataset. An <code>error</code> column means the endpoint, token or role needs attention; the message says which.</p>
 
         <h2>4. Run once, then schedule</h2>

@@ -20,6 +20,7 @@ from splunklib.searchcommands import (  # noqa: E402
     Configuration, GeneratingCommand, Option, dispatch, validators)
 
 from dmx_inventory_lib import collector  # noqa: E402
+from dmx_inventory_lib.auth import dmx_connection  # noqa: E402
 from dmx_inventory_lib.client import DmxClient  # noqa: E402
 from dmx_inventory_lib.config import load_config  # noqa: E402
 from dmx_inventory_lib.writer import EventWriter  # noqa: E402
@@ -50,25 +51,18 @@ class DmxCollectCommand(GeneratingCommand):
         try:
             local = sa.connect(splunkd_uri, session_key=session_key)
             config = load_config(local)
-            types = collector.parse_types(self.types)
+            types = collector.parse_types(self.types, config.get("collector", "types"))
 
-            token = sa.read_token(local, config.get("collector", "credential_realm"),
-                                  config.get("collector", "credential_name"))
-            if token:
-                auth_mode = "service_account_token"
-                dmx = sa.connect(splunkd_uri, bearer_token=token,
-                                 timeout=config.get_int("api", "timeout_seconds"))
-            elif config.get_bool("collector", "allow_session_key_fallback"):
-                auth_mode = "search_session_key"
-                dmx = local
-            else:
+            dmx, auth_mode = dmx_connection(sa, local, config, splunkd_uri, "search_session_key")
+            if dmx is None:
                 yield {"object_type": "all", "status": "error",
                        "error": "no service-account token stored; see the app README"}
                 return
-            client = DmxClient(sa.make_http_get(dmx), config)
+            user = sa.current_username(dmx) if config.needs_user() else None
+            client = DmxClient(sa.make_http_get(dmx), config, user)
 
             if self.dry_run:
-                for record in collector.preview(client, types):
+                for record in collector.preview(client, types, config):
                     yield _row(record)
                 return
 

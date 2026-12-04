@@ -65,3 +65,24 @@ def test_views_in_nav_exist():
     for name in names:
         if name != "search":
             assert os.path.exists(os.path.join(APP, "default", "data", "ui", "views", name + ".xml")), name
+
+
+def test_openapi_endpoint_wiring():
+    r = conf("restmap.conf")["script:dmx_inventory_openapi"]
+    w = conf("web.conf")["expose:dmx_inventory_openapi"]
+    module, cls = r["handler"].split(".")
+    assert r["script"] == module + ".py"
+    assert os.path.exists(os.path.join(APP, "bin", r["script"]))
+    assert r["match"].strip("/") == w["pattern"] and w["methods"] == "GET"
+    with open(os.path.join(APP, "default", "data", "ui", "views", "dmx_connection_test.xml")) as f:
+        assert "splunkd/__raw/services/" + w["pattern"] in f.read()
+
+
+def test_commands_have_metadata_and_searchbnf():
+    commands = conf("commands.conf").sections()
+    bnf = conf("searchbnf.conf")
+    with open(os.path.join(APP, "metadata", "default.meta")) as f:
+        meta = f.read()
+    for name in commands:
+        assert name + "-command" in bnf
+        assert "[commands/%s]" % name in meta

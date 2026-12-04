@@ -1,0 +1,100 @@
+<form version="1.1" theme="light">
+  <label>Connection test</label>
+  <description>Admin-only. Test that this search head can reach the Data Management Service API with the stored credentials, and download its OpenAPI document. Read-only: only GET requests, nothing is written.</description>
+  <fieldset submitButton="true" autoRun="false">
+    <input type="checkbox" token="check_types" searchWhenChanged="false">
+      <label>List endpoints to test</label>
+      <choice value="pipelines">Pipelines</choice>
+      <choice value="destinations">Destinations</choice>
+      <choice value="datasets">Datasets</choice>
+      <default>pipelines,destinations</default>
+      <delimiter>,</delimiter>
+    </input>
+    <input type="radio" token="check_openapi" searchWhenChanged="false">
+      <label>Fetch the OpenAPI document</label>
+      <choice value="t">Yes</choice>
+      <choice value="f">No</choice>
+      <default>t</default>
+    </input>
+  </fieldset>
+  <search id="checks">
+    <query>| dmxcheck types="$check_types$" openapi=$check_openapi$
+| table step check result target http_status duration_ms detail auth_mode</query>
+    <earliest>-1m</earliest>
+    <latest>now</latest>
+  </search>
+  <row>
+    <panel>
+      <html>
+        <p>Click <b>Submit</b> to run the test (<code>| dmxcheck</code>). To run it again with the same settings,
+        use the refresh icon under the results table. Each check is one <code>GET</code> from this search head to
+        its own management port, using the stored service-account token (or your session if none is stored).</p>
+        <p>
+          <a class="btn btn-primary" href="../../splunkd/__raw/services/dmx_inventory/openapi?output_mode=json">Download OpenAPI document</a>
+          &#160;
+          <a class="btn" href="../../splunkd/__raw/services/dmx_inventory/openapi?output_mode=json&amp;download=0" target="_blank">Open in a new tab</a>
+        </p>
+        <p>The download is the stack's own specification
+        (<code>/servicesNS/&lt;user&gt;/dmx/openapi/v1</code>), unchanged. It describes the API and contains no
+        pipeline data or credentials. If it fails, the file contains an <code>error</code> message instead; the
+        <b>openapi</b> row below gives the same reason.</p>
+      </html>
+    </panel>
+  </row>
+  <row>
+    <panel>
+      <title>Overall</title>
+      <single>
+        <search base="checks">
+          <query>| search check=summary | eval result=upper(result) | table result</query>
+        </search>
+        <option name="colorBy">value</option>
+        <option name="useColors">0</option>
+        <option name="underLabel">pass / warn / fail</option>
+      </single>
+    </panel>
+    <panel>
+      <title>Counts</title>
+      <table>
+        <search base="checks">
+          <query>| search check!=summary check!=openapi_get | stats count by result</query>
+        </search>
+        <format type="color" field="result">
+          <colorPalette type="map">{"pass":#53A051,"warn":#F8BE34,"fail":#DC4E41,"skip":#B6C3CF}</colorPalette>
+        </format>
+      </table>
+    </panel>
+  </row>
+  <row>
+    <panel>
+      <title>Checks</title>
+      <table>
+        <search base="checks">
+          <query>| search check!=summary</query>
+        </search>
+        <option name="count">50</option>
+        <option name="wrap">true</option>
+        <option name="drilldown">none</option>
+        <option name="refresh.display">progressbar</option>
+        <format type="color" field="result">
+          <colorPalette type="map">{"pass":#53A051,"warn":#F8BE34,"fail":#DC4E41,"skip":#B6C3CF,"info":#7B56DB}</colorPalette>
+        </format>
+      </table>
+    </panel>
+  </row>
+  <row>
+    <panel>
+      <title>If a check fails</title>
+      <html>
+        <table class="table table-striped">
+          <tr><th>Symptom</th><th>First check</th></tr>
+          <tr><td>request failed (timeout, TLS, refused)</td><td>The search head's management port; this test always calls 127.0.0.1.</td></tr>
+          <tr><td>HTTP 401 / 403</td><td>Token validity, the token user's roles, and the documented capabilities in the <b>identity</b> row.</td></tr>
+          <tr><td>HTTP 404</td><td>This search head serves the Data Management APIs (<b>dmx_app</b> row), the app version, and <code>[api] base_path</code> / <code>openapi_path</code> in <code>dmx_inventory.conf</code>.</td></tr>
+          <tr><td>Shape not recognised</td><td>Compare the downloaded OpenAPI document with the response; send a scrubbed sample.</td></tr>
+          <tr><td>credentials: warn</td><td>No service-account token stored. See <a href="setup">Setup</a>.</td></tr>
+        </table>
+      </html>
+    </panel>
+  </row>
+</form>

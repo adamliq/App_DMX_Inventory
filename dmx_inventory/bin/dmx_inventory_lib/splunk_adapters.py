@@ -37,6 +37,13 @@ def connect(splunkd_uri, session_key=None, bearer_token=None, timeout=60):
     return client.Service(**kwargs)
 
 
+def current_username(service):
+    """Username the service's credentials authenticate as (for servicesNS/{user}/dmx)."""
+    response = service.get("/services/authentication/current-context", output_mode="json")
+    payload = json.loads(response.body.read().decode("utf-8"))
+    return payload["entry"][0]["content"]["username"]
+
+
 def make_http_get(service):
     def http_get(path, params):
         try:

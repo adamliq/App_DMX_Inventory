@@ -20,7 +20,7 @@ from fakes import FakeApi, FakeKv, FakeSubmit
 sys.path.insert(0, os.path.join(APP, "lib"))
 import dmxcollect  # noqa: E402  (dispatch() only runs as __main__)
 
-BASE = "/services/v2/dmx/"
+BASE = "/servicesNS/svc_dmx/dmx/v1/data/"
 
 
 def chunk(meta, body=""):
@@ -81,6 +81,7 @@ def fake_sa(monkeypatch):
         make_http_get=lambda service: api,
         make_submit=lambda service, index: state["submit"],
         read_token=lambda service, realm, name: state["token"],
+        current_username=lambda service: "svc_dmx",
         KvCollection=lambda service, name: state["kv"].setdefault(name, FakeKv()),
     )
     monkeypatch.setattr(dmxcollect, "sa", fake)
@@ -105,8 +106,9 @@ def test_collect_uses_stored_token_and_writes(fake_sa, tmp_path):
     assert len(fake_sa["submit"].events("dmx:pipeline")) == 3
     collector_event = fake_sa["submit"].events("dmx:collector")[0]
     assert collector_event["collection_id"] == by_type["pipeline"]["collection_id"]
-    assert set(fake_sa["kv"]) == {"dmx_pipelines_current", "dmx_destinations_current",
-                                  "dmx_datasets_current", "dmx_collector_state"}
+    # Default types come from [collector] types: pipelines and destinations.
+    assert set(fake_sa["kv"]) == {"dmx_pipelines_current", "dmx_destinations_current", "dmx_collector_state"}
+    assert "dataset" not in by_type
 
 
 def test_falls_back_to_session_key_without_token(fake_sa, tmp_path):
