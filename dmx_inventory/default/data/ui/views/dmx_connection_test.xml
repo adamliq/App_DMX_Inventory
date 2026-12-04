@@ -1,6 +1,6 @@
 <form version="1.1" theme="light">
   <label>Connection test</label>
-  <description>Admin-only. Test that this search head can reach the Data Management Service API with the stored credentials, and download its OpenAPI document. Read-only: only GET requests, nothing is written.</description>
+  <description>Admin-only. Test every way of reaching the Data Management Service API and every collection method, and download the OpenAPI document. Read-only: only GET requests, nothing is written.</description>
   <fieldset submitButton="true" autoRun="false">
     <input type="radio" token="check_auth" searchWhenChanged="false">
       <label>Run as</label>
@@ -162,6 +162,11 @@ curl -H "Authorization: Bearer $$SPLUNK_TOKEN" -o openapi.json \
         and <code>-</code> in place of the username. Each method requests the OpenAPI document and the first list
         endpoint once. The <b>recommended</b> row gives the settings for <code>local/dmx_inventory.conf</code>.
         This part reads the stored token if there is one, whatever <b>Run as</b> says.</p>
+        <p>You don't have to apply the settings by hand: with <code>[collector] method = auto</code> (the default)
+        <code>| dmxcollect</code> picks the first working method itself on every run and records it in the run
+        history. If none of these work but <code>| rest</code> or the browser links do, collect with
+        <code>| rest ... | dmxingest object_type=pipelines</code> or <code>scripts/dmx_collect_remote.py</code>
+        instead (README, "Collection methods").</p>
       </html>
       <table>
         <search base="checks">
@@ -200,6 +205,141 @@ curl -H "Authorization: Bearer $$SPLUNK_TOKEN" -o openapi.json \
         <option name="count">5</option>
         <option name="drilldown">none</option>
       </table>
+    </panel>
+  </row>
+  <row>
+    <panel>
+      <title>Collection methods (dry run: nothing is written)</title>
+      <html>
+        <p>After <b>Submit</b>, each panel below fetches the inventory with one collection method and counts the
+        objects it got, without writing events or changing the stored inventory. <b>pass</b> means that method can
+        collect on this stack; <b>fail</b> shows the reason. Methods 1 to 3 use the endpoints ticked above; method 4
+        uses the <code>dmx_api_data</code> macro. Methods 6 and 7 run outside Splunk, so they can't be tested here;
+        their commands are at the bottom.</p>
+      </html>
+    </panel>
+  </row>
+  <row>
+    <panel>
+      <title>1. dmxcollect, stored token</title>
+      <table>
+        <search>
+          <query>| dmxcollect dry_run=t auth=token types="$check_types$"
+| stats count(eval(isnotnull(object_id))) as objects values(eval(if(status="info", null(), error))) as errors values(method) as method_used | eval result=case(objects&gt;0 AND isnull(errors), "pass", objects&gt;0, "warn", true(), "fail") | table result objects method_used errors</query>
+          <earliest>-1m</earliest>
+          <latest>now</latest>
+        </search>
+        <option name="drilldown">none</option>
+        <option name="wrap">true</option>
+        <format type="color" field="result">
+          <colorPalette type="map">{"pass":#53A051,"warn":#F8BE34,"fail":#DC4E41}</colorPalette>
+        </format>
+      </table>
+    </panel>
+    <panel>
+      <title>2. dmxcollect, my user</title>
+      <table>
+        <search>
+          <query>| dmxcollect dry_run=t auth=current_user types="$check_types$"
+| stats count(eval(isnotnull(object_id))) as objects values(eval(if(status="info", null(), error))) as errors values(method) as method_used | eval result=case(objects&gt;0 AND isnull(errors), "pass", objects&gt;0, "warn", true(), "fail") | table result objects method_used errors</query>
+          <earliest>-1m</earliest>
+          <latest>now</latest>
+        </search>
+        <option name="drilldown">none</option>
+        <option name="wrap">true</option>
+        <format type="color" field="result">
+          <colorPalette type="map">{"pass":#53A051,"warn":#F8BE34,"fail":#DC4E41}</colorPalette>
+        </format>
+      </table>
+    </panel>
+    <panel>
+      <title>3. dmxcollect, automatic fallback</title>
+      <table>
+        <search>
+          <query>| dmxcollect dry_run=t auth=auto types="$check_types$"
+| stats count(eval(isnotnull(object_id))) as objects values(eval(if(status="info", null(), error))) as errors values(method) as method_used | eval result=case(objects&gt;0 AND isnull(errors), "pass", objects&gt;0, "warn", true(), "fail") | table result objects method_used errors</query>
+          <earliest>-1m</earliest>
+          <latest>now</latest>
+        </search>
+        <option name="drilldown">none</option>
+        <option name="wrap">true</option>
+        <format type="color" field="result">
+          <colorPalette type="map">{"pass":#53A051,"warn":#F8BE34,"fail":#DC4E41}</colorPalette>
+        </format>
+      </table>
+    </panel>
+  </row>
+  <row>
+    <panel>
+      <title>4. rest + dmxingest (pipelines)</title>
+      <table>
+        <search>
+          <query>| rest splunk_server=local `dmx_api_data`/pipelines count=0 | eval run_as="$check_auth$" | fields - run_as
+| dmxingest object_type=pipelines dry_run=t
+| stats count(eval(isnotnull(object_id))) as objects values(eval(if(status="info", null(), error))) as errors values(method) as method_used | eval result=case(objects&gt;0 AND isnull(errors), "pass", objects&gt;0, "warn", true(), "fail") | table result objects method_used errors</query>
+          <earliest>-1m</earliest>
+          <latest>now</latest>
+        </search>
+        <option name="drilldown">none</option>
+        <option name="wrap">true</option>
+        <format type="color" field="result">
+          <colorPalette type="map">{"pass":#53A051,"warn":#F8BE34,"fail":#DC4E41}</colorPalette>
+        </format>
+      </table>
+    </panel>
+    <panel>
+      <title>4. rest + dmxingest (destinations)</title>
+      <table>
+        <search>
+          <query>| rest splunk_server=local `dmx_api_data`/destinations count=0 | eval run_as="$check_auth$" | fields - run_as
+| dmxingest object_type=destinations dry_run=t
+| stats count(eval(isnotnull(object_id))) as objects values(eval(if(status="info", null(), error))) as errors values(method) as method_used | eval result=case(objects&gt;0 AND isnull(errors), "pass", objects&gt;0, "warn", true(), "fail") | table result objects method_used errors</query>
+          <earliest>-1m</earliest>
+          <latest>now</latest>
+        </search>
+        <option name="drilldown">none</option>
+        <option name="wrap">true</option>
+        <format type="color" field="result">
+          <colorPalette type="map">{"pass":#53A051,"warn":#F8BE34,"fail":#DC4E41}</colorPalette>
+        </format>
+      </table>
+    </panel>
+    <panel>
+      <title>5. Search results + dmxingest (built-in sample)</title>
+      <table>
+        <search>
+          <query>| makeresults | eval run_as="$check_auth$" | fields - run_as
+| eval _raw="{\"id\":\"selftest-1\",\"name\":\"dmxingest self-test\",\"runtime\":\"INGEST\"}"
+| dmxingest object_type=pipelines dry_run=t
+| stats count(eval(isnotnull(object_id))) as objects values(eval(if(status="info", null(), error))) as errors values(method) as method_used | eval result=case(objects&gt;0 AND isnull(errors), "pass", objects&gt;0, "warn", true(), "fail") | table result objects method_used errors</query>
+          <earliest>-1m</earliest>
+          <latest>now</latest>
+        </search>
+        <option name="drilldown">none</option>
+        <option name="wrap">true</option>
+        <format type="color" field="result">
+          <colorPalette type="map">{"pass":#53A051,"warn":#F8BE34,"fail":#DC4E41}</colorPalette>
+        </format>
+      </table>
+    </panel>
+  </row>
+  <row>
+    <panel>
+      <title>6 and 7. Collect from outside Splunk (run these on your machine)</title>
+      <html>
+        <p>From a checkout of the app's repository, with Python 3.8 or later. The token is read from
+        <code>SPLUNK_TOKEN</code> or a hidden prompt. <code>--dry-run</code> prints what would be collected and
+        writes nothing.</p>
+        <pre>python scripts/dmx_collect_remote.py --stack &lt;stack&gt; --dry-run
+python scripts/dmx_collect_remote.py --stack &lt;stack&gt;</pre>
+        <p>Method 7, from files saved with the browser buttons above (<code>pipelines.json</code>,
+        <code>destinations.json</code>) or by the Phase 0 probe; no access to port 8089 needed with these options:</p>
+        <pre>python scripts/dmx_collect_remote.py --from-dir exports --dry-run
+python scripts/dmx_collect_remote.py --from-dir exports --output files --out-dir out --state file</pre>
+        <p>Then upload <code>out/*.ndjson</code> with <b>Settings &gt; Add Data &gt; Upload</b>, using the sourcetype in
+        each file name (<code>dmx_pipeline.ndjson</code> is <code>dmx:pipeline</code>) and the
+        <code>dmx_inventory</code> index.</p>
+      </html>
     </panel>
   </row>
   <row>

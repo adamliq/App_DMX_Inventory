@@ -21,7 +21,8 @@ from splunklib.searchcommands import (  # noqa: E402
     Configuration, GeneratingCommand, Option, dispatch, validators)
 
 from dmx_inventory_lib import collector  # noqa: E402
-from dmx_inventory_lib.auth import MODES, AuthError, dmx_connection  # noqa: E402
+from dmx_inventory_lib import methods  # noqa: E402
+from dmx_inventory_lib.auth import MODES, SERVICE_ACCOUNT, AuthError, dmx_connection, parse_mode  # noqa: E402
 from dmx_inventory_lib.client import DmxClient  # noqa: E402
 from dmx_inventory_lib.config import load_config  # noqa: E402
 from dmx_inventory_lib.writer import EventWriter  # noqa: E402
@@ -61,11 +62,11 @@ class DmxCollectCommand(GeneratingCommand):
             except AuthError as exc:
                 yield {"object_type": "all", "status": "error", "error": str(exc)}
                 return
-            user = sa.current_username(dmx) if config.needs_user() else None
-            client = DmxClient(sa.make_http_get(dmx), config, user)
+            client, auth_mode, method, tried = self._choose(local, dmx, auth_mode, config, types)
 
             if self.dry_run:
                 for record in collector.preview(client, types, config):
+                    record.update(auth_mode=auth_mode, method=method)
                     yield _row(record)
                 return
 
@@ -76,14 +77,41 @@ class DmxCollectCommand(GeneratingCommand):
                 {t: sa.KvCollection(local, "dmx_%s_current" % t) for t in types},
                 sa.KvCollection(local, "dmx_collector_state"))
             owner = "%s:%s" % (info.server_name or "unknown", info.sid)
-            event, rows = collector.run(client, stores, writer, config, types, owner, auth_mode)
+            event, rows = collector.run(client, stores, writer, config, types, owner, auth_mode,
+                                        method=method, methods_tried=tried)
             for row in rows:
                 row["collection_id"] = event["collection_id"]
                 row["auth_mode"] = auth_mode
+                row["method"] = method
                 yield _row(row)
         except Exception as exc:  # report, don't hide
             self.logger.error("dmxcollect failed: %s", traceback.format_exc())
             yield {"object_type": "all", "status": "error", "error": "%s: %s" % (type(exc).__name__, exc)}
+
+
+    def _choose(self, local, dmx, auth_mode, config, types):
+        """Return (client, auth_mode, method_name, tried) for this run."""
+        def username(service):
+            if not config.needs_user():
+                return None
+            try:
+                return sa.current_username(service)
+            except Exception:
+                return None
+
+        user = username(dmx)
+        primary = methods.Method(auth_mode, "user" if config.needs_user() else "configured", user,
+                                 sa.make_http_get(dmx))
+        chosen, tried = primary, None
+        if config.get("collector", "method").strip().lower() == "auto" and types:
+            clients = [(auth_mode, primary.http_get, user)]
+            if auth_mode == SERVICE_ACCOUNT and parse_mode(self.auth, config.get("collector", "auth")) == "auto":
+                clients.append(("current_user", sa.make_http_get(local), lambda: username(local)))
+            found, tried = methods.select(config, clients, types[0])
+            if found:
+                chosen = found
+        client = DmxClient(chosen.http_get, config, chosen.user_value)
+        return client, chosen.auth_mode, chosen.name, tried
 
 
 dispatch(DmxCollectCommand, sys.argv, sys.stdin, sys.stdout, __name__)

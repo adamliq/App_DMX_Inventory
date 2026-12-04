@@ -45,6 +45,14 @@ auth = auto | token | current_user
 * current_user: the session of whoever runs the search or opens the page.
   The stored token isn't read. A scheduled search runs as its owner.
 * Default: auto
+method = auto | configured
+* auto: before each run dmxcollect finds a working method with one small
+  request each, in this order: the configured credential with the caller's
+  username, the other credential (only with auth = auto), then the same with
+  the user contexts nobody and -. The method used is recorded in the
+  dmx:collector event (method, methods_tried).
+* configured: use [collector] auth and [api] base_path exactly as set.
+* Default: auto
 allow_session_key_fallback = <boolean>
 * With auth = auto and no stored token, use the current user's session.
 * Default: true

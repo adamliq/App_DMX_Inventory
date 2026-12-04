@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.7.0 built (multiple access methods tested), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
+| **Status** | v0.9.0 built (collection methods on the test screen), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
 | **Date** | 2026-11-09 |
 | **Source** | *Splunk Cloud Ingest Processor (DMX): Inventory & App Integration Handover*; *Splunk Cloud Ingest Processor pipeline inventory* (engineering handover, 4 Dec 2026) |
 | **Target platform** | Splunk Cloud Platform, **Victoria experience**, with **Ingest Processor** enabled, **clustered search heads** (all confirmed) |
@@ -518,4 +518,42 @@ documented GET.
   v0.6.0 are the remaining methods.
 - The collector needs no code change to use another method: `[collector]
   auth` and `[api] base_path` / `openapi_path` select it.
+
+### v0.8.0: collection methods
+
+All methods share `collector.run`, so events, change detection and run
+health are identical; `dmx:collector` records `auth_mode` and `method`.
+
+| Method | Implementation |
+|---|---|
+| App client with stored token (documented) | `| dmxcollect` |
+| App client with the caller's session | `| dmxcollect auth=current_user` |
+| Automatic fallback | `[collector] method = auto` (default): `methods.select` probes credential x user context (`<user>`, `nobody`, `-`) with one GET of one object each, configured method first; `methods_tried` is recorded. `configured` turns it off |
+| `rest` command | `| rest ... | dmxingest object_type=...`; two disabled saved searches and the `dmx_api_data` macro |
+| Any search results | `| dmxingest` (lookup upload, JSON in `_raw`) |
+| Outside Splunk over port 8089 | `scripts/dmx_collect_remote.py` (stdlib only; events to 8089, HEC or files; baseline in KV store or a local file) |
+| Outside Splunk from exported files | `scripts/dmx_collect_remote.py --from-dir` |
+
+Safety that applies to all: zero input rows or a missing file never counts
+as "everything removed"; a failed fetch leaves the baseline alone; the KV
+lock prevents overlapping runs.
+
+Considered and not implemented: modular/scripted inputs (run on every SHC
+member), the Splunk Web proxy path from the collector (needs a browser
+session), ACS (no pipeline operations), and the Data Management portal's
+cloud service API (undocumented for this, unreachable from the search head).
+
+Still unverified on a stack: which of the search-head methods the API
+accepts, whether `rest` can parse its responses, and the `nobody`
+user context in the `dmx_api_data` macro.
+
+### v0.9.0: collection methods on the Connection test page
+
+- One dry-run panel per search-head method: `dmxcollect` with the stored
+  token, as the current user, and with automatic fallback; `rest` +
+  `dmxingest` for pipelines and destinations; and `dmxingest` on a built-in
+  sample object. Each shows pass/warn/fail, the object count, the method
+  used and any error. All use `dry_run=t`, so the page never writes.
+- Commands for the two outside-Splunk methods.
+- Dry-run rows now carry `method` and `auth_mode`.
 

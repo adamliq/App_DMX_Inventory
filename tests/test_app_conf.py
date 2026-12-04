@@ -119,3 +119,18 @@ def test_alternate_management_port_path():
     # Every literal $ is escaped as $$; everything else is a $token$.
     stripped = re.sub(r"\$[^$\s]*\$", "", view.replace("$$", ""))
     assert "$" not in stripped
+
+
+def test_connection_test_screen_covers_collection_methods():
+    from xml.dom import minidom
+    doc = minidom.parse(os.path.join(APP, "default", "data", "ui", "views", "dmx_connection_test.xml"))
+    queries = [q.firstChild.data for q in doc.getElementsByTagName("query")]
+    for needle in ('dmxcollect dry_run=t auth=token', 'dmxcollect dry_run=t auth=current_user',
+                   'dmxcollect dry_run=t auth=auto', '`dmx_api_data`/pipelines', '`dmx_api_data`/destinations',
+                   'makeresults'):
+        assert any(needle in q for q in queries), needle
+    collecting = [q for q in queries if "dmxcollect" in q or "dmxingest" in q]
+    assert len(collecting) == 6 and all("dry_run=t" in q for q in collecting)  # the screen never writes
+    text = doc.toxml()
+    assert "dmx_collect_remote.py --from-dir" in text and "dmx_collect_remote.py --stack" in text
+    assert "dmx_api_data" in conf("macros.conf")

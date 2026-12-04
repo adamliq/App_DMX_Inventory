@@ -37,6 +37,10 @@ DEFAULTS = {
         # Credentials for DMX calls: auto (stored token if any, else the
         # current user), token (stored token only) or current_user.
         "auth": "auto",
+        # auto: before each run, find a working method (credential and user
+        # context) with one small request each, starting with the configured
+        # one. configured: use [collector] auth and [api] base_path as they are.
+        "method": "auto",
         # With auth=auto and no stored token, use the current user's session.
         "allow_session_key_fallback": "true",
         "lock_ttl_seconds": "600",

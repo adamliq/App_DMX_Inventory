@@ -61,8 +61,10 @@ otherwise.
 ```
 Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run)
   └─ | dmxcollect
-       ├─ GET 127.0.0.1:8089/servicesNS/<token user>/dmx/v1/data/{pipelines,destinations}
-       │    (service-account token from storage/passwords; loopback only;
+       ├─ GET 127.0.0.1:8089/servicesNS/<user>/dmx/v1/data/{pipelines,destinations}
+       │    (stored token or your session; loopback only; falls back to
+       │     another working method automatically; other ways to collect
+       │     are under "Collection methods";
        │     EDGE pipelines dropped, only INGEST kept)
        ├─ index=dmx_inventory  sourcetype=dmx:pipeline|destination|dataset   snapshots
        ├─ index=dmx_inventory  sourcetype=dmx:change                         added/modified/removed
@@ -86,9 +88,9 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
 2. **Create the role** `dmx_inventory_user` (inherits `user`, search access to
    `dmx_inventory`) for people who should see the dashboards.
 3. **Upload the app.** The ready-built package is
-   [`releases/dmx_inventory-0.7.0.spl`](releases/dmx_inventory-0.7.0.spl):
+   [`releases/dmx_inventory-0.9.0.spl`](releases/dmx_inventory-0.9.0.spl):
    ```bash
-   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.7.0.spl
+   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.9.0.spl
    ```
    or *Apps > Manage Apps > Upload app*. Upload runs Splunk's vetting.
 4. **Optional: store a service-account token.** There's no compulsory setup:
@@ -209,6 +211,60 @@ If one returns 404, the path isn't exposed on that stack or the resource
 name differs. Pipeline and destination responses can contain credentials:
 remove secrets before sharing them.
 
+## Collection methods
+
+Every method feeds the same pipeline (secret scrubbing, snapshot and change
+events, run health, change detection), so the dashboards don't care which
+one you use. Use one method at a time for a given object type.
+
+| # | Method | Fetches with | Runs on | Needs |
+|---|---|---|---|---|
+| 1 | `\| dmxcollect` (scheduled search *DMX Inventory - Collect*) | App client, stored token | Search head | Token stored; the documented method |
+| 2 | `\| dmxcollect auth=current_user` | App client, your session | Search head | Nothing to set up; undocumented by Splunk |
+| 3 | Automatic fallback (`[collector] method = auto`, the default) | Whichever of token or session, and user context `<user>`, `nobody` or `-`, answers first | Search head | Nothing; the method used is in `dmx:collector` (`method`, `methods_tried`) |
+| 4 | `\| rest ... \| dmxingest object_type=pipelines` (searches *Collect ... via rest (alternative)*) | Splunk's `rest` command | Search head | `rest` must be able to read the API (Connection test shows it) |
+| 5 | `<any search> \| dmxingest` | A lookup you uploaded, or JSON in `_raw` | Search head | You supply the complete object list |
+| 6 | `scripts/dmx_collect_remote.py` | Token on port 8089 | Workstation, jump host or CI job | Python 3.8+, IP on the `search-api` allow list |
+| 7 | `scripts/dmx_collect_remote.py --from-dir` | Files saved from the browser links or the Phase 0 probe | Anywhere | The exported `<type>.json` files |
+
+The Connection test page tests methods 1 to 5 as dry runs (one panel each,
+with the number of objects fetched and pass or fail; nothing is written)
+and shows the commands for methods 6 and 7.
+
+The remote script can send events three ways: `--output splunk` (port 8089,
+default), `--output hec` (HTTP Event Collector, `DMX_HEC_TOKEN`), or
+`--output files` (writes `<sourcetype>.ndjson` to upload with *Add Data*).
+It keeps the change-detection baseline in the app's KV store (`--state kv`)
+or a local file (`--state file`). With `--from-dir --output files --state
+file` it needs no network access at all. Schedule it with cron or Task
+Scheduler. Tokens come from `SPLUNK_TOKEN` / `DMX_HEC_TOKEN` or a hidden
+prompt, never the command line.
+
+```bash
+SPLUNK_TOKEN=... scripts/dmx_collect_remote.py --stack mystack --dry-run
+scripts/dmx_collect_remote.py --stack mystack
+scripts/dmx_collect_remote.py --from-dir exports --output files --out-dir out --state file
+```
+
+Rules that hold for every method:
+- The input must be the complete list for that type; anything missing is
+  reported as removed. `| dmxingest` with no input rows writes nothing
+  (unless `allow_empty=t`), and a missing file or failed request leaves the
+  baseline untouched.
+- A KV store lock stops two methods running at once (with `--state kv`).
+- With `--state file`, the current-state KV lookups aren't updated; panels
+  that read them won't change.
+
+Not implemented, and why:
+- **Modular or scripted input:** on a search head cluster it would run on
+  every member and duplicate each run; the scheduled search runs once.
+- **Splunk Web path (`/splunkd/__raw/`) from the collector:** it needs a
+  browser login, so it's only usable from the browser. Save the responses
+  and load them with method 5 or 7.
+- **ACS API:** it has no pipeline or destination operations.
+- **The Data Management portal's own cloud service API:** not documented
+  for this use, and not reachable from a Splunk Cloud search head.
+
 ## Mapping the app to the stack's API
 
 After the probe, compare `openapi.json` with the defaults. Change paths,
@@ -243,6 +299,7 @@ it found. Add the shape in `bin/dmx_inventory_lib/client.py`, and add a real
 | `\| dmxcollect types="pipelines"` | Limit to some of `pipelines,destinations` (`datasets` if configured) |
 | `\| dmxcheck` | Connection test; one row per check, writes nothing |
 | `\| dmxcollect auth=current_user` / `\| dmxcheck auth=current_user` | Run as yourself, ignoring any stored token |
+| `<search> \| dmxingest object_type=pipelines` | Collect from the rows of any search (`dry_run=t`, `allow_empty=t`) |
 | `\| dmxcheck methods=t` | Also try every method (token and session, each user context) and recommend settings |
 | `\| dmxcheck types="pipelines" openapi=f` | Test only some list endpoints, skip the OpenAPI document |
 
@@ -256,7 +313,7 @@ pip install -r requirements-dev.txt
 pytest -q tests                        # no Splunk needed; probe tests need pwsh
 python3 tools/build_dashboards.py      # regenerate Dashboard Studio views
 python3 tools/package.py              # rebuild releases/dmx_inventory-<version>.spl
-splunk-appinspect inspect releases/dmx_inventory-0.7.0.spl --mode precert --included-tags cloud
+splunk-appinspect inspect releases/dmx_inventory-0.9.0.spl --mode precert --included-tags cloud
 ```
 
 Tests cover parsing, secret scrubbing, diffing, the lock, the chunked
@@ -281,6 +338,6 @@ dmx_inventory/            the Splunk app (this is what gets packaged)
   default/                confs, dashboards, nav, setup page
 tests/                    pytest suite and synthetic fixtures
 releases/                 built .spl package (committed)
-scripts/                  package.sh, phase0_probe.ps1, phase0_probe.sh
+scripts/                  package.sh, phase0_probe.ps1, phase0_probe.sh, dmx_collect_remote.py (collect from outside Splunk)
 tools/                    package.py (reproducible .spl build), dashboard generator
 ```
