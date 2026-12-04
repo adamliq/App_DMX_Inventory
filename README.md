@@ -157,13 +157,15 @@ Service API directly through Splunk Web as the signed-in user, without the
 app's code:
 
 ```
-/en-US/splunkd/__raw/servicesNS/<user>/dmx/openapi/v1
-/en-US/splunkd/__raw/servicesNS/<user>/dmx/v1/data/pipelines?output_mode=json&count=5
-/en-US/splunkd/__raw/servicesNS/<user>/dmx/v1/data/destinations?output_mode=json&count=5
-/en-US/splunkd/__raw/servicesNS/<user>/dmx_inventory/dmx_inventory/openapi?auth=current_user
+https://<stack>.splunkcloud.com/en-US/splunkd/__raw/servicesNS/<username>/dmx/openapi/v1
+https://<stack>.splunkcloud.com/en-US/splunkd/__raw/servicesNS/<username>/dmx/v1/data/pipelines?output_mode=json&count=5
+https://<stack>.splunkcloud.com/en-US/splunkd/__raw/servicesNS/<username>/dmx/v1/data/destinations?output_mode=json&count=5
+https://<stack>.splunkcloud.com/en-US/splunkd/__raw/servicesNS/<username>/dmx_inventory/dmx_inventory/openapi?auth=current_user
 ```
 
-The page fills in your locale and username. `web.conf` exposes these paths
+These go to Splunk Web (port 443), not the management port, so they work
+from any browser signed in to the stack, without the ACS `search-api` allow
+list. The page fills in the stack, locale and username. `web.conf` exposes these paths
 to Splunk Web for `GET` only (`openapi/v1`, `v1/data/*` up to three levels).
 If one returns 404, the path isn't exposed on that stack or the resource
 name differs. Pipeline and destination responses can contain credentials:

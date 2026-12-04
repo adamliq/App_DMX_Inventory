@@ -56,8 +56,9 @@
       <title>Alternate path: direct through Splunk Web (/en-US/splunkd/__raw/servicesNS/)</title>
       <html>
         <p>These links skip the app's code: your browser calls the Data Management Service API directly through
-        Splunk Web, as you (<code>$env:user$</code>), at
-        <code>/$env:locale$/splunkd/__raw/servicesNS/$env:user$/dmx/...</code>. Use them to compare with the
+        Splunk Web, as you (<code>$env:user$</code>). For example, the first button opens
+        <code>https://&lt;stack&gt;.splunkcloud.com/$env:locale$/splunkd/__raw/servicesNS/$env:user$/dmx/openapi/v1</code>
+        on this stack. Use them to compare with the
         results above, or if the download buttons fail. They open in a new tab; use <i>Save as</i> to keep a file.</p>
         <p>
           <a class="btn btn-primary" href="/$env:locale$/splunkd/__raw/servicesNS/$env:user|u$/dmx/openapi/v1" target="_blank" download="dmx-openapi.json">OpenAPI document (direct)</a>
