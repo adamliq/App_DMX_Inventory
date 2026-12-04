@@ -78,6 +78,41 @@
   </row>
   <row>
     <panel>
+      <title>Alternate path: management port 8089 (https://&lt;stack&gt;.splunkcloud.com:8089/servicesNS/)</title>
+      <input type="text" token="mgmt_host" searchWhenChanged="true">
+        <label>Stack host (e.g. mystack.splunkcloud.com)</label>
+      </input>
+      <html rejects="$mgmt_host$">
+        <p>Enter your stack's host name to show links to the management port. These go straight to splunkd on
+        port <code>8089</code>, not through Splunk Web.</p>
+      </html>
+      <html depends="$mgmt_host$">
+        <p>These call splunkd directly on port <code>8089</code>. Your public IP must be on the stack's ACS
+        <code>search-api</code> allow list, and the browser asks for a Splunk username and password (SSO-only
+        users: use a token with the commands below instead).</p>
+        <p>
+          <a class="btn btn-primary" href="https://$mgmt_host|u$:8089/servicesNS/$env:user|u$/dmx/openapi/v1" target="_blank">OpenAPI document (8089)</a>
+          &#160;
+          <a class="btn" href="https://$mgmt_host|u$:8089/servicesNS/$env:user|u$/dmx/v1/data/pipelines?output_mode=json&amp;offset=0&amp;count=5" target="_blank">Pipelines (8089)</a>
+          &#160;
+          <a class="btn" href="https://$mgmt_host|u$:8089/servicesNS/$env:user|u$/dmx/v1/data/destinations?output_mode=json&amp;offset=0&amp;count=5" target="_blank">Destinations (8089)</a>
+          &#160;
+          <a class="btn" href="https://$mgmt_host|u$:8089/services/dmx_inventory/openapi?output_mode=json&amp;auth=current_user" target="_blank">App download (8089)</a>
+        </p>
+        <p>With a token (input hidden, nothing saved to history):</p>
+        <pre>$$t = Read-Host 'Splunk token' -AsSecureString
+Invoke-WebRequest -UseBasicParsing -OutFile openapi.json `
+  -Headers @{ Authorization = 'Bearer ' + [Net.NetworkCredential]::new('', $$t).Password } `
+  -Uri 'https://$mgmt_host$:8089/servicesNS/$env:user$/dmx/openapi/v1'</pre>
+        <pre>read -rs SPLUNK_TOKEN; export SPLUNK_TOKEN
+curl -H "Authorization: Bearer $$SPLUNK_TOKEN" -o openapi.json \
+  "https://$mgmt_host$:8089/servicesNS/$env:user$/dmx/openapi/v1"</pre>
+        <p>Or run <code>scripts/phase0_probe.ps1 -Stack $mgmt_host$</code>, which uses port 8089.</p>
+      </html>
+    </panel>
+  </row>
+  <row>
+    <panel>
       <title>Overall</title>
       <single>
         <search base="checks">

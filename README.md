@@ -86,9 +86,9 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
 2. **Create the role** `dmx_inventory_user` (inherits `user`, search access to
    `dmx_inventory`) for people who should see the dashboards.
 3. **Upload the app.** The ready-built package is
-   [`releases/dmx_inventory-0.5.0.spl`](releases/dmx_inventory-0.5.0.spl):
+   [`releases/dmx_inventory-0.6.0.spl`](releases/dmx_inventory-0.6.0.spl):
    ```bash
-   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.5.0.spl
+   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.6.0.spl
    ```
    or *Apps > Manage Apps > Upload app*. Upload runs Splunk's vetting.
 4. **Optional: store a service-account token.** There's no compulsory setup:
@@ -165,7 +165,21 @@ https://<stack>.splunkcloud.com/en-US/splunkd/__raw/servicesNS/<username>/dmx_in
 
 These go to Splunk Web (port 443), not the management port, so they work
 from any browser signed in to the stack, without the ACS `search-api` allow
-list. The page fills in the stack, locale and username. `web.conf` exposes these paths
+list. The page fills in the stack, locale and username.
+
+**Alternate path on port 8089.** Enter the stack host on the page to get the
+same links straight to splunkd:
+
+```
+https://<stack>.splunkcloud.com:8089/servicesNS/<username>/dmx/openapi/v1
+https://<stack>.splunkcloud.com:8089/servicesNS/<username>/dmx/v1/data/pipelines?output_mode=json&count=5
+https://<stack>.splunkcloud.com:8089/servicesNS/<username>/dmx/v1/data/destinations?output_mode=json&count=5
+https://<stack>.splunkcloud.com:8089/services/dmx_inventory/openapi?auth=current_user
+```
+
+Port 8089 needs your IP on the ACS `search-api` allow list. A browser asks
+for a Splunk username and password; SSO-only users should use a token with
+the PowerShell or curl command the page shows, or the Phase 0 probe. `web.conf` exposes these paths
 to Splunk Web for `GET` only (`openapi/v1`, `v1/data/*` up to three levels).
 If one returns 404, the path isn't exposed on that stack or the resource
 name differs. Pipeline and destination responses can contain credentials:
@@ -217,7 +231,7 @@ pip install -r requirements-dev.txt
 pytest -q tests                        # no Splunk needed; probe tests need pwsh
 python3 tools/build_dashboards.py      # regenerate Dashboard Studio views
 python3 tools/package.py              # rebuild releases/dmx_inventory-<version>.spl
-splunk-appinspect inspect releases/dmx_inventory-0.5.0.spl --mode precert --included-tags cloud
+splunk-appinspect inspect releases/dmx_inventory-0.6.0.spl --mode precert --included-tags cloud
 ```
 
 Tests cover parsing, secret scrubbing, diffing, the lock, the chunked
