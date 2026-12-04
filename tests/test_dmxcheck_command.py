@@ -95,3 +95,20 @@ def test_bad_auth_value_rejected(fake, tmp_path):
 def test_bad_types_is_a_row(fake, tmp_path):
     rows = run_check(["types=pipes"], tmp_path)
     assert rows[0]["check"] == "dmxcheck" and "unknown type" in rows[0]["detail"]
+
+
+def test_methods_option_appends_matrix(fake, tmp_path):
+    rows = run_check(["methods=t", "types=pipelines"], tmp_path)
+    checks = [r["check"] for r in rows]
+    assert checks.count("method") == 6 and checks[-1] == "recommended"
+    assert checks.index("summary") < checks.index("method")
+    assert [int(r["step"]) for r in rows] == list(range(1, len(rows) + 1))
+    assert "token + user=svc_dmx (documented)" in rows[checks.index("method")]["detail"]
+    assert "method" not in [r["check"] for r in run_check([], tmp_path)]
+
+
+def test_methods_without_token_uses_session_only(fake, tmp_path):
+    fake["token"] = None
+    rows = run_check(["methods=t", "types=pipelines"], tmp_path)
+    assert [r["check"] for r in rows].count("method") == 3
+    assert all(r["detail"].startswith("session") for r in rows if r["check"] == "method")

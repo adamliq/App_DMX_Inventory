@@ -25,7 +25,7 @@
     </input>
   </fieldset>
   <search id="checks">
-    <query>| dmxcheck types="$check_types$" openapi=$check_openapi$ auth=$check_auth$
+    <query>| dmxcheck types="$check_types$" openapi=$check_openapi$ auth=$check_auth$ methods=t
 | table step check result target http_status duration_ms detail auth_mode</query>
     <earliest>-1m</earliest>
     <latest>now</latest>
@@ -127,7 +127,7 @@ curl -H "Authorization: Bearer $$SPLUNK_TOKEN" -o openapi.json \
       <title>Counts</title>
       <table>
         <search base="checks">
-          <query>| search check!=summary check!=openapi_get | stats count by result</query>
+          <query>| search check!=summary check!=openapi_get check!=method check!=recommended | stats count by result</query>
         </search>
         <format type="color" field="result">
           <colorPalette type="map">{"pass":#53A051,"warn":#F8BE34,"fail":#DC4E41,"skip":#B6C3CF}</colorPalette>
@@ -140,7 +140,7 @@ curl -H "Authorization: Bearer $$SPLUNK_TOKEN" -o openapi.json \
       <title>Checks</title>
       <table>
         <search base="checks">
-          <query>| search check!=summary</query>
+          <query>| search check!=summary check!=method check!=recommended</query>
         </search>
         <option name="count">50</option>
         <option name="wrap">true</option>
@@ -150,6 +150,76 @@ curl -H "Authorization: Bearer $$SPLUNK_TOKEN" -o openapi.json \
           <colorPalette type="map">{"pass":#53A051,"warn":#F8BE34,"fail":#DC4E41,"skip":#B6C3CF,"info":#7B56DB}</colorPalette>
         </format>
       </table>
+    </panel>
+  </row>
+  <row>
+    <panel>
+      <title>Methods: which way of reaching the API works from this search head</title>
+      <html>
+        <p>Splunk documents one method: a bearer token on the management port at
+        <code>/servicesNS/&lt;token user&gt;/dmx</code>. The test also tries the undocumented ones, so you can see
+        what your stack accepts: your own session instead of a token, and the user contexts <code>nobody</code>
+        and <code>-</code> in place of the username. Each method requests the OpenAPI document and the first list
+        endpoint once. The <b>recommended</b> row gives the settings for <code>local/dmx_inventory.conf</code>.
+        This part reads the stored token if there is one, whatever <b>Run as</b> says.</p>
+      </html>
+      <table>
+        <search base="checks">
+          <query>| search check=method OR check=recommended | table check result detail target http_status duration_ms</query>
+        </search>
+        <option name="count">20</option>
+        <option name="wrap">true</option>
+        <option name="drilldown">none</option>
+        <format type="color" field="result">
+          <colorPalette type="map">{"pass":#53A051,"warn":#F8BE34,"fail":#DC4E41,"skip":#B6C3CF,"info":#7B56DB}</colorPalette>
+        </format>
+      </table>
+    </panel>
+  </row>
+  <row>
+    <panel>
+      <title>Method: SPL | rest, OpenAPI document (as you)</title>
+      <table>
+        <search>
+          <query>| rest splunk_server=local /servicesNS/$env:user$/dmx/openapi/v1 | eval run_as="$check_auth$" | fields - run_as | head 5</query>
+          <earliest>-1m</earliest>
+          <latest>now</latest>
+        </search>
+        <option name="count">5</option>
+        <option name="drilldown">none</option>
+      </table>
+    </panel>
+    <panel>
+      <title>Method: SPL | rest, pipelines (as you)</title>
+      <table>
+        <search>
+          <query>| rest splunk_server=local /servicesNS/$env:user$/dmx/v1/data/pipelines count=5 | eval run_as="$check_auth$" | fields - run_as | head 5</query>
+          <earliest>-1m</earliest>
+          <latest>now</latest>
+        </search>
+        <option name="count">5</option>
+        <option name="drilldown">none</option>
+      </table>
+    </panel>
+  </row>
+  <row>
+    <panel>
+      <title>All methods</title>
+      <html>
+        <p>The two <code>| rest</code> panels above run after <b>Submit</b>. Rows mean <code>| rest</code> can read the
+        API (it would allow collection with plain SPL); an error or no rows means it can't, which is expected if the
+        API doesn't return Splunk's usual feed format.</p>
+        <table class="table table-striped">
+          <tr><th>Method</th><th>Where it runs</th><th>Tested by</th><th>Documented</th></tr>
+          <tr><td>Bearer token, <code>:8089/servicesNS/&lt;user&gt;/dmx</code></td><td>Search head (collector) or workstation</td><td>Methods table; Phase 0 probe; 8089 commands</td><td>Yes</td></tr>
+          <tr><td>Your session, same path</td><td>Search head (collector, <b>Run as: My user</b>)</td><td>Methods table</td><td>No</td></tr>
+          <tr><td>User context <code>nobody</code> or <code>-</code></td><td>Search head</td><td>Methods table</td><td>No</td></tr>
+          <tr><td>SPL <code>| rest</code></td><td>Search head</td><td>The two panels above</td><td>No</td></tr>
+          <tr><td>Splunk Web, <code>/splunkd/__raw/servicesNS/</code></td><td>Your browser (port 443)</td><td>Splunk Web buttons</td><td>No</td></tr>
+          <tr><td>Browser on port 8089</td><td>Your browser (allow-listed IP, password login)</td><td>8089 buttons</td><td>Port yes; password login no</td></tr>
+          <tr><td>App endpoint <code>/services/dmx_inventory/openapi</code></td><td>Search head, for the download</td><td>Download buttons</td><td>This app</td></tr>
+        </table>
+      </html>
     </panel>
   </row>
   <row>

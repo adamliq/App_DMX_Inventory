@@ -127,3 +127,64 @@ def test_openapi_path_config():
     with pytest.raises(ValueError):
         Config().openapi_path(None)
     assert Config({"api": {"openapi_path": "/x/openapi"}}).openapi_path(None) == "/x/openapi"
+
+
+def _ctx(user):
+    return {"/services/authentication/current-context": entry(
+        {"username": user, "roles": ["sc_admin"], "capabilities": ALL_CAPS})}
+
+
+def methods(clients, types=("pipelines",), config=None):
+    rows = cc.run_method_checks(clients, config or Config(), list(types), clock=lambda: 0.0)
+    return rows, [r for r in rows if r["check"] == "method"], rows[-1]
+
+
+def test_methods_documented_one_wins():
+    token = FakeApi(dict(_ctx("svc_dmx"), **{OPENAPI: load_fixture("openapi.json"),
+                                             BASE + "pipelines": load_fixture("pipelines.json")}))
+    session = FakeApi(_ctx("admin"))  # session reaches nothing
+    rows, m, rec = methods([("service_account_token", token), ("current_user", session)])
+    assert len(m) == 6  # 2 credentials x user, nobody, wildcard
+    assert m[0]["result"] == "pass" and "token + user=svc_dmx (documented)" in m[0]["detail"]
+    assert all(r["result"] == "fail" for r in m[1:])
+    assert "HTTP 404" in m[3]["detail"]
+    assert rec["check"] == "recommended" and rec["result"] == "info"
+    assert "[collector] auth = token" in rec["detail"] and "base_path unchanged" in rec["detail"]
+    assert "SUPERSECRETVALUE" not in json.dumps(rows)
+
+
+def test_methods_session_and_nobody_context():
+    session = FakeApi(dict(_ctx("admin"), **{
+        "/servicesNS/nobody/dmx/openapi/v1": load_fixture("openapi.json"),
+        "/servicesNS/nobody/dmx/v1/data/pipelines": load_fixture("pipelines.json")}))
+    _, m, rec = methods([("current_user", session)])
+    by = {r["detail"].split(":")[0]: r["result"] for r in m}
+    assert by == {"session + user=admin": "fail", "session + nobody": "pass", "session + wildcard": "fail"}
+    assert "[collector] auth = current_user" in rec["detail"]
+    assert "[api] base_path = /servicesNS/nobody/dmx/v1/data" in rec["detail"]
+    assert "[api] openapi_path = /servicesNS/nobody/dmx/openapi/v1" in rec["detail"]
+
+
+def test_methods_prefer_full_pass_then_user_context_then_token():
+    full = {OPENAPI: load_fixture("openapi.json"), BASE + "pipelines": load_fixture("pipelines.json")}
+    token = FakeApi(dict(_ctx("svc_dmx"), **{OPENAPI: load_fixture("openapi.json")}))  # list missing: warn
+    admin_paths = {k.replace("svc_dmx", "admin"): v for k, v in full.items()}
+    session = FakeApi(dict(_ctx("admin"), **admin_paths))
+    _, m, rec = methods([("service_account_token", token), ("current_user", session)])
+    assert m[0]["result"] == "warn" and m[3]["result"] == "pass"
+    assert rec["detail"].startswith("session + user=admin.")
+
+
+def test_methods_nothing_works_or_no_user():
+    _, m, rec = methods([("current_user", FakeApi({}))])  # identity fails: no user context to try
+    assert [r["detail"].split(":")[0] for r in m] == ["session + nobody", "session + wildcard"]
+    assert rec["result"] == "fail" and "no method reached the API" in rec["detail"]
+    _, m, rec = methods([])
+    assert m[0]["result"] == "skip" and rec["result"] == "fail"
+
+
+def test_methods_fixed_path_config_has_one_context():
+    config = Config({"api": {"base_path": "/x/v1/data", "openapi_path": "/x/openapi"}})
+    api = FakeApi(dict(_ctx("admin"), **{"/x/openapi": load_fixture("openapi.json")}))
+    _, m, rec = methods([("current_user", api)], types=(), config=config)
+    assert len(m) == 1 and m[0]["result"] == "pass" and "session + configured" in m[0]["detail"]
