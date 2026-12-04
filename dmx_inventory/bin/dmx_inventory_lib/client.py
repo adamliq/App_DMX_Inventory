@@ -87,12 +87,13 @@ def extract_items(payload, object_type):
 
 
 class DmxClient:
-    def __init__(self, http_get, config):
+    def __init__(self, http_get, config, user=None):
         self._get = http_get
         self._config = config
+        self._user = user
 
     def fetch(self, object_type):
-        path = self._config.endpoint_path(object_type)
+        path = self._config.endpoint_path(object_type, self._user)
         page_size = self._config.get_int("api", "page_size")
         max_pages = self._config.get_int("api", "max_pages")
         offset_param = self._config.get("api", "offset_param")

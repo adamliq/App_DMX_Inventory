@@ -1,5 +1,6 @@
 from conftest import load_fixture
-from dmx_inventory_lib.normalize import REDACTED, content_hash, is_secret_key, normalize, scrub_secrets
+from dmx_inventory_lib.normalize import (REDACTED, content_hash, filter_runtime, is_secret_key, normalize,
+                                         scrub_secrets)
 
 
 def test_secret_keys_detected_by_word():
@@ -60,3 +61,20 @@ def test_non_dict_object_is_wrapped():
     record = normalize("datasets", "just-a-name")
     assert record["raw"] == {"value": "just-a-name"}
     assert record["object_id"] is None
+
+
+def test_filter_runtime():
+    items = [{"runtime": "INGEST"}, {"runtimeType": "edge"}, {"id": 1}, "odd"]
+    kept, excluded, missing = filter_runtime(items, ["INGEST"])
+    assert kept == [{"runtime": "INGEST"}, {"id": 1}, "odd"] and excluded == 1 and missing == 2
+    assert filter_runtime(items, [])[1] == 0  # empty include keeps everything
+
+
+def test_status_change_alone_does_not_change_hash():
+    a = normalize("pipelines", {"id": "1", "spl2": "x", "status": "DEPLOYED", "observedAt": "t1"})
+    b = normalize("pipelines", {"id": "1", "spl2": "x", "status": "FAILED", "observedAt": "t2"})
+    c = normalize("pipelines", {"id": "1", "spl2": "y", "status": "DEPLOYED"})
+    assert a["content_hash"] == b["content_hash"] != c["content_hash"]
+    assert "status" not in a["field_hashes"]
+    assert a["status"] == "DEPLOYED" and b["status"] == "FAILED"  # still reported
+    assert normalize("pipelines", {"id": "1", "status": "A"}, hash_exclude=())["field_hashes"].keys() == {"id", "status"}

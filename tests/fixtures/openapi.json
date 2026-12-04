@@ -1,0 +1,28 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "Data Management Service (synthetic test fixture)", "version": "v1"},
+  "servers": [{"url": "/servicesNS/{user}/dmx"}],
+  "paths": {
+    "/v1/data/pipelines": {
+      "get": {"operationId": "listPipelines", "summary": "List pipelines"},
+      "post": {"operationId": "createPipeline", "summary": "Create pipeline"}
+    },
+    "/v1/data/pipelines/{pipelineId}": {
+      "get": {"operationId": "getPipeline", "summary": "Get pipeline"},
+      "put": {"operationId": "updatePipeline", "summary": "Update pipeline"},
+      "delete": {"operationId": "deletePipeline", "summary": "Delete pipeline"}
+    },
+    "/v1/data/pipelines/{pipelineId}/status": {
+      "get": {"operationId": "getPipelineStatus", "summary": "Get pipeline deployment status"}
+    },
+    "/v1/data/pipelines/{pipelineId}/apply": {
+      "post": {"operationId": "applyPipeline", "summary": "Apply a pipeline"}
+    },
+    "/v1/data/destinations": {
+      "get": {"operationId": "listDestinations", "summary": "List destinations"}
+    },
+    "/v1/data/sourcetypes/sync": {
+      "post": {"operationId": "syncSourcetypes", "summary": "Start sourcetype synchronization"}
+    }
+  }
+}

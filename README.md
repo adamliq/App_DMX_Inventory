@@ -1,30 +1,34 @@
 # App_DMX_Inventory
 
 Private Splunk Cloud app (`dmx_inventory`) that inventories Ingest Processor
-(DMX) pipelines, destinations and datasets into a searchable index, tracks
-changes, and shows them in dashboards.
+pipelines and destinations from the Splunk Data Management Service (DMX) API
+into a searchable index, tracks changes, and shows them in dashboards.
 
 - **Scope and design:** [docs/SCOPE.md](docs/SCOPE.md)
 - **Target:** Splunk Cloud Platform, Victoria experience, clustered search
   heads, Splunk 10.2+ (the command needs Python 3.13 or 3.14).
 
-> **Status: built and tested offline, not yet run on a real stack.** The DMX
-> endpoint paths and response shapes come from the handover and are
-> **unconfirmed** (Phase 0 in the scope). They're configurable in
-> `dmx_inventory.conf`, and the parser accepts several common shapes. Run
-> the Phase 0 probe and `| dmxcollect dry_run=t` first.
+> **Status: built and tested offline, not yet run on a real stack.** The URL
+> structure follows Splunk's documentation
+> (`https://<search head>:8089/servicesNS/<user>/dmx/v1/data/<resource>`), but
+> the exact resource names, pagination and response shapes are **unconfirmed**.
+> The stack's OpenAPI document defines them: run the Phase 0 probe first, then
+> `| dmxcollect dry_run=t`. See [docs/SCOPE.md §15](docs/SCOPE.md) for what the
+> 4 December handover confirmed and what's still open.
 
 ## Phase 0 probe (run before installing)
 
-Checks the DMX endpoints from your workstation and saves sample responses.
-It makes only `GET` requests. Your IP must be on the stack's ACS `search-api`
-allow list (port 8089).
+Checks the Data Management Service API from your workstation, downloads the
+stack's OpenAPI document and saves sample responses. It makes only `GET`
+requests. Run it against the search head that serves the Data Management APIs
+app. Your IP must be on the stack's ACS `search-api` allow list (port 8089).
 
 **Windows (PowerShell 5.1 or 7):**
 ```powershell
 $env:SPLUNK_STACK = 'mystack'          # mystack.splunkcloud.com
 .\scripts\phase0_probe.ps1             # prompts for the token (hidden input)
-.\scripts\phase0_probe.ps1 -BasePath /services/<other path> -PageSize 5
+.\scripts\phase0_probe.ps1 -Stack es-mystack.splunkcloud.com -PageSize 5
+.\scripts\phase0_probe.ps1 -SkipOpenApi -Resources pipelines,destinations
 ```
 If script execution is blocked, run it once with
 `powershell -ExecutionPolicy Bypass -File .\scripts\phase0_probe.ps1`.
@@ -33,24 +37,33 @@ If script execution is blocked, run it once with
 (a shorter check).
 
 The PowerShell probe reports:
-- the Splunk version (the app needs 10.2 or later);
-- the token's user, roles and any DMX-related capabilities (A3);
-- for each endpoint: HTTP status, whether the app would recognise the
-  response shape (A1), the ID and modified-time fields (A5), whether
-  `offset`/`count` pagination works (A4), and the largest object size.
+- the Splunk version against the documented minimum for its branch;
+- the token's user and roles, and which documented capabilities it has
+  (`edit_data_management_pipeline`, `edit_data_management_pipeline_job`,
+  `edit_datasets`, `edit_spl2_datasets`);
+- the Data Management app version (minimum 10.1.2507);
+- the OpenAPI document's GET operations for pipelines, destinations, jobs and
+  status;
+- for each list operation: HTTP status, whether the app would recognise the
+  response shape, ID / modified-time / runtime (INGEST/EDGE) / SPL2 fields,
+  and whether `offset`/`count` pagination works;
+- for the first object: the detail and status operations, and whether the
+  full SPL2 is present.
 
-It writes to `tests/fixtures/live/` (git-ignored): raw `<endpoint>.json` (may
-contain secrets: keep it local), `<endpoint>.scrubbed.json` with credential-like
-values redacted (review it before sharing), and `summary.json`. It exits with 0
-if every endpoint returned a recognised response, and 1 otherwise.
+It writes to `tests/fixtures/live/` (git-ignored): `openapi.json`, raw
+`<name>.json` (may contain secrets: keep it local), `<name>.scrubbed.json` with
+credential-like values redacted (review it before sharing), and `summary.json`.
+It exits with 0 if every list operation returned a recognised response, and 1
+otherwise.
 
 ## How it works
 
 ```
 Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run)
   └─ | dmxcollect
-       ├─ GET 127.0.0.1:8089/services/v2/dmx/{pipelines,destinations,datasets}
-       │    (service-account token from storage/passwords; loopback only)
+       ├─ GET 127.0.0.1:8089/servicesNS/<token user>/dmx/v1/data/{pipelines,destinations}
+       │    (service-account token from storage/passwords; loopback only;
+       │     EDGE pipelines dropped, only INGEST kept)
        ├─ index=dmx_inventory  sourcetype=dmx:pipeline|destination|dataset   snapshots
        ├─ index=dmx_inventory  sourcetype=dmx:change                         added/modified/removed
        ├─ index=dmx_inventory  sourcetype=dmx:collector                      run health
@@ -62,6 +75,8 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
   `secretAccessKey`, ...) are redacted before anything is indexed or stored.
 - A failed fetch never updates the baseline, so it can't produce false
   "removed" events.
+- A deployment-status change alone isn't a configuration change: status
+  fields are left out of the change hash but still indexed.
 - A KV store lock stops a manual run overlapping the scheduled one.
 
 ## Install (Splunk Cloud Victoria)
@@ -71,14 +86,17 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
 2. **Create the role** `dmx_inventory_user` (inherits `user`, search access to
    `dmx_inventory`) for people who should see the dashboards.
 3. **Upload the app.** The ready-built package is
-   [`releases/dmx_inventory-0.1.0.spl`](releases/dmx_inventory-0.1.0.spl):
+   [`releases/dmx_inventory-0.2.0.spl`](releases/dmx_inventory-0.2.0.spl):
    ```bash
-   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.1.0.spl
+   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.2.0.spl
    ```
    or *Apps > Manage Apps > Upload app*. Upload runs Splunk's vetting.
-4. **Store the service-account token** (a token for a user whose role can read
-   Ingest Processor configuration), from a machine on the stack's ACS
-   `search-api` allow list:
+4. **Store the service-account token**, from a machine on the stack's ACS
+   `search-api` allow list. The token's user needs the documented
+   capabilities: `edit_data_management_pipeline` (definitions),
+   `edit_data_management_pipeline_job` (status), and `edit_datasets` and
+   `edit_spl2_datasets` (destinations). These also allow writes. The app only
+   makes `GET` requests, but treat the token as privileged.
    ```bash
    curl -u <admin_user> \
      https://<stack>.splunkcloud.com:8089/servicesNS/nobody/dmx_inventory/storage/passwords \
@@ -94,17 +112,24 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
 
 All scheduled searches ship disabled.
 
-## If the endpoints differ from the handover
+## Mapping the app to the stack's API
 
-Change paths and pagination without touching code, in
-`local/dmx_inventory.conf`. Edits replicate across the search head cluster.
+After the probe, compare `openapi.json` with the defaults. Change paths,
+pagination and filters without touching code, in `local/dmx_inventory.conf`.
+Edits replicate across the search head cluster.
 
 ```ini
 [api]
-base_path = /services/<real path>
+# {user} is replaced with the token's username at run time.
+base_path = /servicesNS/{user}/dmx/v1/data
 pipelines_path = pipelines
+destinations_path = destinations
 offset_param = offset
 count_param = count
+
+[collector]
+types = pipelines,destinations
+runtime_include = INGEST
 ```
 
 If the response shape isn't recognised, the error says which top-level keys
@@ -117,7 +142,7 @@ it found. Add the shape in `bin/dmx_inventory_lib/client.py`, and add a real
 |---|---|
 | `\| dmxcollect dry_run=t` | Fetch and show normalized objects; write nothing |
 | `\| dmxcollect` | Full collection run; one summary row per type |
-| `\| dmxcollect types="pipelines"` | Limit to some of `pipelines,destinations,datasets` |
+| `\| dmxcollect types="pipelines"` | Limit to some of `pipelines,destinations` (`datasets` if configured) |
 
 Only `admin`/`sc_admin` can run the command or read the stored token
 (`metadata/default.meta`).
@@ -129,7 +154,7 @@ pip install -r requirements-dev.txt
 pytest -q tests                        # no Splunk needed; probe tests need pwsh
 python3 tools/build_dashboards.py      # regenerate Dashboard Studio views
 python3 tools/package.py              # rebuild releases/dmx_inventory-<version>.spl
-splunk-appinspect inspect releases/dmx_inventory-0.1.0.spl --mode precert --included-tags cloud
+splunk-appinspect inspect releases/dmx_inventory-0.2.0.spl --mode precert --included-tags cloud
 ```
 
 Tests cover parsing, secret scrubbing, diffing, the lock, the chunked

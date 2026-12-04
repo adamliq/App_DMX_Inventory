@@ -50,7 +50,7 @@ class DmxCollectCommand(GeneratingCommand):
         try:
             local = sa.connect(splunkd_uri, session_key=session_key)
             config = load_config(local)
-            types = collector.parse_types(self.types)
+            types = collector.parse_types(self.types, config.get("collector", "types"))
 
             token = sa.read_token(local, config.get("collector", "credential_realm"),
                                   config.get("collector", "credential_name"))
@@ -65,10 +65,11 @@ class DmxCollectCommand(GeneratingCommand):
                 yield {"object_type": "all", "status": "error",
                        "error": "no service-account token stored; see the app README"}
                 return
-            client = DmxClient(sa.make_http_get(dmx), config)
+            user = sa.current_username(dmx) if config.needs_user() else None
+            client = DmxClient(sa.make_http_get(dmx), config, user)
 
             if self.dry_run:
-                for record in collector.preview(client, types):
+                for record in collector.preview(client, types, config):
                     yield _row(record)
                 return
 

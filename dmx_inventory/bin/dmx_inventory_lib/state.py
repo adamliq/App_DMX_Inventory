@@ -11,7 +11,7 @@ Stores are duck-typed so tests can use in-memory fakes:
 
 import json
 
-KV_FIELDS = ("object_id", "name", "status", "modified_time", "modified_by", "content_hash")
+KV_FIELDS = ("object_id", "name", "status", "modified_time", "modified_by", "runtime", "content_hash")
 TYPE_FIELDS = {
     "pipelines": ("pipeline_spl2", "source_filter", "destination_ids"),
     "destinations": ("destination_type",),

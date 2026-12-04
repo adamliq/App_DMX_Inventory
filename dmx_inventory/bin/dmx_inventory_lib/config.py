@@ -1,5 +1,7 @@
 """Configuration defaults and loading from dmx_inventory.conf."""
 
+from urllib.parse import quote
+
 APP_NAME = "dmx_inventory"
 
 OBJECT_TYPES = ("pipelines", "destinations", "datasets")
@@ -9,8 +11,12 @@ SINGULAR = {"pipelines": "pipeline", "destinations": "destination", "datasets": 
 
 DEFAULTS = {
     "api": {
-        # Unconfirmed: from the handover. Phase 0 assumption A1.
-        "base_path": "/services/v2/dmx",
+        # Documented Data Management Service API structure:
+        #   https://<search head>:8089/servicesNS/{user}/dmx/v1/data/<resource>
+        # {user} is replaced with the username the DMX credentials belong to.
+        # Resource names, pagination and response shapes are still unconfirmed:
+        # read them from the stack's OpenAPI document (servicesNS/{user}/dmx/openapi/v1).
+        "base_path": "/servicesNS/{user}/dmx/v1/data",
         "pipelines_path": "pipelines",
         "destinations_path": "destinations",
         "datasets_path": "datasets",
@@ -29,8 +35,22 @@ DEFAULTS = {
         "allow_session_key_fallback": "true",
         "lock_ttl_seconds": "600",
         "max_batch_bytes": "1000000",
+        # Object types collected by default. The documentation lists pipelines
+        # and destinations; a separate datasets resource is not documented.
+        "types": "pipelines,destinations",
+        # Keep only pipelines whose runtime is in this list (Ingest Processor).
+        # EDGE pipelines (Edge Processor) are excluded. Objects with no runtime
+        # field are kept and counted, because the field name is unconfirmed.
+        "runtime_include": "INGEST",
+        # Top-level fields ignored for change detection (transient state).
+        "hash_exclude_fields": "status,state,deploymentStatus,deployment_status,applied,"
+                               "observedAt,observed_at,lastObserved,health,healthStatus",
     },
 }
+
+
+def split_list(value):
+    return [v.strip() for v in str(value or "").split(",") if v.strip()]
 
 
 def _truthy(value):
@@ -54,8 +74,15 @@ class Config:
     def get_bool(self, stanza, key):
         return _truthy(self._data[stanza][key])
 
-    def endpoint_path(self, object_type):
+    def needs_user(self):
+        return "{user}" in self.get("api", "base_path")
+
+    def endpoint_path(self, object_type, user=None):
         base = self.get("api", "base_path").rstrip("/")
+        if "{user}" in base:
+            if not user:
+                raise ValueError("[api] base_path contains {user} but no username was resolved")
+            base = base.replace("{user}", quote(user, safe=""))
         leaf = self.get("api", object_type + "_path").strip("/")
         return base + "/" + leaf
 

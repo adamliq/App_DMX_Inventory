@@ -23,6 +23,7 @@ from dmx_inventory_lib.config import Config, load_config  # noqa: E402
 from dmx_inventory_lib.state import KeyExists  # noqa: E402
 
 NS = "/servicesNS/nobody/dmx_inventory/"
+DMX = "/servicesNS/svc_dmx/dmx/v1/data/"
 
 
 ACL = {"app": "dmx_inventory", "owner": "nobody", "sharing": "app"}
@@ -113,12 +114,29 @@ class FakeSplunkd(BaseHTTPRequestHandler):
         if path == "/services/receivers/simple":
             st["submitted"].append((query, self._body().decode()))
             return self._send(200, b"{}")
-        if path.startswith("/services/v2/dmx/"):
+        if path == "/servicesNS/svc_dmx/dmx/openapi/v1":
+            if st.get("openapi") is None:
+                return self._send(404, b'{"messages":[{"type":"ERROR","text":"Not Found"}]}')
+            return self._send(200, json.dumps(st["openapi"]).encode())
+        if path == "/services/apps/local/dmx":
+            return self._send(200, json.dumps({"entry": [{"name": "dmx", "content": {
+                "version": "10.2.2510", "label": "Data Management", "disabled": False}}]}).encode())
+        if path.startswith(DMX):
             if self.headers.get("Authorization") != "Bearer DMXTOKEN":
                 return self._send(401, b'{"messages":[{"type":"ERROR","text":"unauthorized"}]}')
-            payload = st["dmx"].get(path.rsplit("/", 1)[1])
+            rest = path[len(DMX):].strip("/").split("/")
+            payload = st["dmx"].get(rest[0])
             if payload is None:
                 return self._send(404, b'{"messages":[{"type":"ERROR","text":"Not Found"}]}')
+            items = payload if isinstance(payload, list) else payload["items"]
+            if len(rest) >= 2:  # /<resource>/{id}[/status]
+                found = [i for i in items if str(i.get("id")) == rest[1]]
+                if not found:
+                    return self._send(404, b'{"messages":[{"type":"ERROR","text":"Not Found"}]}')
+                if len(rest) == 3 and rest[2] == "status":
+                    return self._send(200, json.dumps({"id": rest[1], "status": "DEPLOYED", "applied": True}).encode())
+                detail = dict(found[0], spl2=found[0].get("spl2") or "$pipeline = | from $source\n| into $destination;")
+                return self._send(200, json.dumps(detail).encode())
             if "offset" in query:  # honour offset/count like a well-behaved API
                 off, cnt = int(query["offset"][0]), int(query.get("count", ["100"])[0])
                 if isinstance(payload, list):
@@ -128,11 +146,12 @@ class FakeSplunkd(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(payload).encode())
         if path == "/services/server/info":
             return self._send(200, json.dumps({"entry": [{"name": "server-info", "content": {
-                "version": "10.2.2510", "serverName": "sh-i-123", "instance_type": "cloud"}}]}).encode())
+                "version": "10.2.2510.24", "serverName": "sh-i-123", "instance_type": "cloud"}}]}).encode())
         if path == "/services/authentication/current-context":
             return self._send(200, json.dumps({"entry": [{"name": "svc", "content": {
                 "username": "svc_dmx", "roles": ["sc_admin"],
-                "capabilities": ["search", "list_storage_passwords", "edit_ingest_processor"]}}]}).encode())
+                "capabilities": ["search", "list_storage_passwords", "edit_data_management_pipeline",
+                                 "edit_datasets", "edit_spl2_datasets"]}}]}).encode())
         return self._send(404, b'{"messages":[{"type":"ERROR","text":"not found"}]}')
 
     def do_GET(self):
@@ -167,20 +186,21 @@ def test_read_token_and_config(splunkd):
     config = load_config(svc)
     assert config.get_int("api", "page_size") == 7
     assert config.get("collector", "index") == "custom_idx"
-    assert config.get("api", "base_path") == "/services/v2/dmx"  # default kept
+    assert config.get("api", "base_path") == "/servicesNS/{user}/dmx/v1/data"  # default kept
     assert all(auth == "Splunk SK" for _, _, auth in splunkd["requests"])
 
 
 def test_dmx_call_uses_bearer_token_only_for_dmx(splunkd):
     dmx = sa.connect(splunkd["uri"], bearer_token="DMXTOKEN")
-    result = DmxClient(sa.make_http_get(dmx), Config()).fetch("pipelines")
+    assert sa.current_username(dmx) == "svc_dmx"
+    result = DmxClient(sa.make_http_get(dmx), Config(), "svc_dmx").fetch("pipelines")
     assert result.ok and result.items == [{"id": "p1"}]
     assert splunkd["requests"][-1][2] == "Bearer DMXTOKEN"
 
 
 def test_dmx_http_error_is_returned_not_raised(splunkd):
     svc = sa.connect(splunkd["uri"], session_key="SK")
-    result = DmxClient(sa.make_http_get(svc), Config()).fetch("pipelines")
+    result = DmxClient(sa.make_http_get(svc), Config(), "svc_dmx").fetch("pipelines")
     assert not result.ok and result.http_status == 401
 
 
@@ -236,11 +256,15 @@ def test_end_to_end_subprocess(splunkd, tmp_path):
     for query, body in splunkd["submitted"]:
         assert query["index"] == ["custom_idx"]
         by_st.setdefault(query["sourcetype"][0], []).extend(json.loads(l) for l in body.splitlines())
-    assert len(by_st["dmx:pipeline"]) == 3 and len(by_st["dmx:change"]) == 9
+    # Default types: pipelines (3) and destinations (4).
+    assert len(by_st["dmx:pipeline"]) == 3 and len(by_st["dmx:change"]) == 7
+    assert "dataset" not in rows
     assert by_st["dmx:collector"][0]["status"] == "success"
     assert "SUPERSECRETVALUE" not in json.dumps(splunkd["submitted"])
     assert set(splunkd["kv"]["dmx_pipelines_current"]) == {"p-001", "p-002", "p-003"}
     assert "lock" not in splunkd["kv"]["dmx_collector_state"]
-    dmx_auth = {a for _, p, a in splunkd["requests"] if p.startswith("/services/v2/dmx/")}
-    other_auth = {a for _, p, a in splunkd["requests"] if not p.startswith("/services/v2/dmx/")}
+    # The DMX token is used for DMX calls and for resolving its own username.
+    dmx_paths = (DMX, "/services/authentication/current-context")
+    dmx_auth = {a for _, p, a in splunkd["requests"] if p.startswith(dmx_paths)}
+    other_auth = {a for _, p, a in splunkd["requests"] if not p.startswith(dmx_paths)}
     assert dmx_auth == {"Bearer DMXTOKEN"} and other_auth == {"Splunk SK"}

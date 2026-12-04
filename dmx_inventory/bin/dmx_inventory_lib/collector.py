@@ -5,8 +5,8 @@ import uuid
 from datetime import datetime, timezone
 
 from . import __version__
-from .config import OBJECT_TYPES, SINGULAR
-from .normalize import normalize
+from .config import OBJECT_TYPES, SINGULAR, split_list
+from .normalize import filter_runtime, normalize
 from .state import RunLock, assign_ids, diff
 
 SNAPSHOT_EXCLUDE = ("field_hashes",)
@@ -25,17 +25,26 @@ class Stores:
         self.state = state
 
 
-def parse_types(value):
+def parse_types(value, default=None):
+    if not value:
+        value = default
     if not value:
         return list(OBJECT_TYPES)
-    wanted = [t.strip().lower() for t in value.split(",") if t.strip()]
+    wanted = [t.lower() for t in split_list(value)]
     bad = [t for t in wanted if t not in OBJECT_TYPES]
     if bad:
         raise ValueError("unknown type(s) %s; use %s" % (", ".join(bad), ", ".join(OBJECT_TYPES)))
     return wanted
 
 
-def preview(client, types):
+def runtime_filter(config, object_type, items):
+    """Apply [collector] runtime_include to pipelines only."""
+    if object_type != "pipelines":
+        return items, 0, 0
+    return filter_runtime(items, split_list(config.get("collector", "runtime_include")))
+
+
+def preview(client, types, config):
     """dry_run: fetch and normalize only. Yields one row per object or error."""
     for object_type in types:
         result = client.fetch(object_type)
@@ -43,8 +52,12 @@ def preview(client, types):
             yield {"object_type": SINGULAR[object_type], "error": result.error,
                    "http_status": result.http_status}
             continue
-        for raw in result.items:
-            record = normalize(object_type, raw)
+        items, excluded, _ = runtime_filter(config, object_type, result.items)
+        if excluded:
+            yield {"object_type": SINGULAR[object_type], "status": "info",
+                   "error": "%d object(s) excluded by runtime_include" % excluded}
+        for raw in items:
+            record = normalize(object_type, raw, split_list(config.get("collector", "hash_exclude_fields")))
             record.pop("field_hashes", None)
             record["object_type"] = SINGULAR[object_type]
             yield record
@@ -82,7 +95,11 @@ def run(client, stores, writer, config, types, owner, auth_mode, now=time.time, 
                              "http_status": result.http_status})
                 continue
 
-            records = [normalize(object_type, raw) for raw in result.items]
+            items, excluded, no_runtime = runtime_filter(config, object_type, result.items)
+            detail["excluded_by_runtime"] = excluded
+            detail["missing_runtime"] = no_runtime
+            exclude = split_list(config.get("collector", "hash_exclude_fields"))
+            records = [normalize(object_type, raw, exclude) for raw in items]
             by_id, missing, duplicates = assign_ids(records)
 
             for record in by_id.values():

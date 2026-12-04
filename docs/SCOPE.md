@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | MVP built (v0.1.0), not yet run on a stack. See §14 |
+| **Status** | v0.2.0 built, aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
 | **Date** | 2026-11-09 |
-| **Source** | *Splunk Cloud Ingest Processor (DMX): Inventory & App Integration Handover* |
+| **Source** | *Splunk Cloud Ingest Processor (DMX): Inventory & App Integration Handover*; *Splunk Cloud Ingest Processor pipeline inventory* (engineering handover, 4 Dec 2026) |
 | **Target platform** | Splunk Cloud Platform, **Victoria experience**, with **Ingest Processor** enabled, **clustered search heads** (all confirmed) |
 | **Working app ID** | `dmx_inventory` (label: "DMX Inventory") |
 
@@ -335,3 +335,84 @@ What's built follows this scope, with these differences:
   against a fake splunkd. AppInspect `--mode precert --included-tags cloud`
   shows 0 failures and 0 errors (4 informational warnings). The dashboards
   haven't been rendered in a real Splunk yet.
+
+## 15. Handover 2: Data Management Service API (4 Dec 2026)
+
+The second handover replaces the guessed endpoint (`/services/v2/dmx/...`)
+with Splunk's documented Data Management Service API. No live tenant was
+queried for it either.
+
+### Confirmed by Splunk's documentation
+
+- URL structure: `https://<search head>:8089/servicesNS/<user>/dmx`, with the
+  OpenAPI document at `/openapi/v1` and resources under `/v1/data/`.
+  `<user>` is the authenticated user.
+- Minimum versions: Data Management app 10.1.2507; Splunk Cloud
+  10.1.2507.29, 10.2.2510.24, 10.3.2512.20, 10.4.2604.11, 10.5.2605.11, 10.6.
+- Capabilities: `edit_data_management_pipeline` (definitions),
+  `edit_data_management_pipeline_job` (deployment status),
+  `edit_datasets` and `edit_spl2_datasets` (destinations). These may also
+  grant writes. The app and probe only make `GET` requests.
+- Ingest Processor (`INGEST`) and Edge Processor (`EDGE`) definitions share
+  the API; only `INGEST` is in scope.
+
+### Still unverified (the probe answers these)
+
+Exact resource names, pagination, response envelopes and fields, whether list
+results include SPL2 and bindings, status coverage for `INGEST`, whether
+saved and deployed revisions can be told apart, and whether `| rest` works
+against these endpoints.
+
+### Changes in v0.2.0
+
+| Area | Change |
+|---|---|
+| Endpoint | `base_path = /servicesNS/{user}/dmx/v1/data`; `{user}` is the token's username from `authentication/current-context`, URL-encoded |
+| Types | Default `types = pipelines,destinations`; datasets only if configured |
+| Runtime | `runtime_include = INGEST`; `EDGE` pipelines dropped and counted (`excluded_by_runtime`, `missing_runtime` in `dmx:collector`); unapplied definitions kept |
+| Hashing | Deployment and observation fields (`hash_exclude_fields`) are left out of `content_hash`, so a status change alone isn't a configuration change; they're still indexed |
+| Records | New `runtime` field in snapshots and KV store |
+| PowerShell probe | Checks versions against the documented minimums, the documented capabilities and the Data Management app version; downloads `openapi.json`, lists its GET operations, works out whether the spec includes `/v1/data`, then calls list, detail and status operations for the first object. New parameters `-User -App -DataPrefix -Resources -SkipOpenApi` |
+| Shell probe | Same URL structure; downloads `openapi.json` |
+
+### Not done yet (needs the OpenAPI contract)
+
+1. **Detail fetch.** If the list omits SPL2 or bindings, fetch each
+   definition and keep the SPL2 module and source partition separately.
+2. **Destination bindings.** Join each SPL2 destination variable to its
+   binding and dataset ID; keep unresolved variables visible.
+3. **Deployment status** as an independent collection (`deployment_status`,
+   `applied`, `observed_at`, revision), every 5 minutes if supported; unknown
+   on failure.
+4. **Tenant key and `complete` flag.** Records keyed by tenant and pipeline
+   ID; run health gets an explicit `complete`. Today a partial run is
+   `status=partial` and leaves the baseline untouched for the failed type,
+   which already suppresses false "removed" events.
+5. **Sourcetype naming.** The handover suggests `splunk:dmx:*`
+   (`splunk:dmx:pipeline`, `...:pipeline:status`, `...:collection:health`).
+   The app uses `dmx:*`. Decision needed before the first install, because
+   renaming later splits history.
+6. **Later phase:** route derivation from SPL2 (nested `thru`/`route`,
+   branch-specific index and sourcetype changes, unresolved dynamic
+   expressions), JSON export for Pipeline Explorer, and publishing to
+   DelveCat.
+
+### First milestone
+
+Before enabling the schedule: run the probe, then `| dmxcollect dry_run=t`,
+and match one known pipeline's full SPL2, source selection, destinations and
+status against the Pipelines UI.
+
+### Handover acceptance checklist
+
+| Check | How |
+|---|---|
+| Save the OpenAPI document and a sanitised example of each response | Probe writes `openapi.json` and `*.scrubbed.json` |
+| Reconcile the INGEST count, applied and unapplied, against the UI | `dmx:collector` counts and `excluded_by_runtime`; manual UI check |
+| Full SPL2, partition and every binding for one multi-route pipeline | Needs items 1–2 above |
+| Unchanged second run gives no configuration change | `test_second_run_reports_only_real_changes`, `test_status_only_change_is_not_a_config_change` |
+| A failed page keeps the previous inventory | `test_failed_fetch_keeps_baseline_and_reports_partial` |
+| No credentials in logs, screenshots or fixtures | Secret scrubbing (`test_secrets_never_written`); probe's scrubbed copies; review before sharing |
+
+Open question 2 (§13) now has more weight: the documented capabilities allow
+writes, so a least-privilege role is not read-only.
