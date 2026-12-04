@@ -106,3 +106,16 @@ def test_alternate_servicesns_path():
     for target in ("dmx/openapi/v1", "dmx/v1/data/pipelines?", "dmx/v1/data/destinations?",
                    "dmx_inventory/dmx_inventory/openapi?"):
         assert 'href="' + prefix + target in view, target
+
+
+def test_alternate_management_port_path():
+    import re
+    with open(os.path.join(APP, "default", "data", "ui", "views", "dmx_connection_test.xml")) as f:
+        view = f.read()
+    prefix = "https://$mgmt_host|u$:8089/"
+    for target in ("servicesNS/$env:user|u$/dmx/openapi/v1", "servicesNS/$env:user|u$/dmx/v1/data/pipelines?",
+                   "servicesNS/$env:user|u$/dmx/v1/data/destinations?", "services/dmx_inventory/openapi?"):
+        assert 'href="' + prefix + target in view, target
+    # Every literal $ is escaped as $$; everything else is a $token$.
+    stripped = re.sub(r"\$[^$\s]*\$", "", view.replace("$$", ""))
+    assert "$" not in stripped

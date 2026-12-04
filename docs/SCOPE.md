@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.5.0 built (alternate servicesNS path via Splunk Web), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
+| **Status** | v0.6.0 built (alternate paths via Splunk Web and port 8089), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
 | **Date** | 2026-11-09 |
 | **Source** | *Splunk Cloud Ingest Processor (DMX): Inventory & App Integration Handover*; *Splunk Cloud Ingest Processor pipeline inventory* (engineering handover, 4 Dec 2026) |
 | **Target platform** | Splunk Cloud Platform, **Victoria experience**, with **Ingest Processor** enabled, **clustered search heads** (all confirmed) |
@@ -462,4 +462,14 @@ writes, so a least-privilege role is not read-only.
 - Unverified until tried on the stack: whether these expose patterns apply
   under `servicesNS/<user>/<app>/`, and whether the Data Management app
   serves its endpoints to Splunk Web this way.
+
+### v0.6.0: alternate path on the management port
+
+- Connection test page: a *Stack host* box; once filled in, links to
+  `https://<stack>:8089/servicesNS/<user>/dmx/{openapi/v1,v1/data/...}` and
+  `https://<stack>:8089/services/dmx_inventory/openapi`, plus PowerShell and
+  curl commands that use a bearer token (input hidden). A dashboard can't read
+  the browser's host name without custom JavaScript, hence the box.
+- Needs the ACS `search-api` allow list; a browser prompts for basic
+  authentication, which SSO-only users don't have.
 
