@@ -34,8 +34,10 @@ DEFAULTS = {
         "index": "dmx_inventory",
         "credential_realm": "dmx_inventory",
         "credential_name": "dmx_service_account",
-        # If true and no stored token exists, use the running search's own
-        # session key for the DMX calls (Phase 0 assumption A6).
+        # Credentials for DMX calls: auto (stored token if any, else the
+        # current user), token (stored token only) or current_user.
+        "auth": "auto",
+        # With auth=auto and no stored token, use the current user's session.
         "allow_session_key_fallback": "true",
         "lock_ttl_seconds": "600",
         "max_batch_bytes": "1000000",

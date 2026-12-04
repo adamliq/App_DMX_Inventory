@@ -1,6 +1,6 @@
 <dashboard version="1.1" theme="light">
-  <label>Setup</label>
-  <description>Admin-only. How to connect the collector and check that it works.</description>
+  <label>Setup (optional)</label>
+  <description>Admin-only. Optional: the app works as your own user without any setup. A stored service-account token is only needed for scheduled collection under a dedicated account.</description>
   <row>
     <panel>
       <html>
@@ -8,7 +8,10 @@
         <p>Splunk Cloud apps can't create indexes. Create <code>dmx_inventory</code> (event index) in
         <b>Settings &gt; Indexes</b> or with ACS: <code>acs indexes create --name dmx_inventory --data-type event</code>.</p>
 
-        <h2>2. Store the service-account token</h2>
+        <h2>2. Optional: store a service-account token</h2>
+        <p>Skip this to run everything as your own user (<code>auth=current_user</code>, or the default
+        <code>auth=auto</code> with no token stored). A token is useful when the scheduled collection should run
+        under a dedicated account rather than the search's owner.</p>
         <p>Create a token for a user whose role can read Ingest Processor configuration
         (<b>Settings &gt; Tokens</b>). Store it in this app's secret storage from a machine allowed to reach the
         stack's management port (<code>8089</code>, see the ACS IP allow list for <code>search-api</code>):</p>

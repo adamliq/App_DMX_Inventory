@@ -72,6 +72,24 @@ def test_no_token_no_fallback(fake, tmp_path):
     fake["config"] = Config({"collector": {"allow_session_key_fallback": "false"}})
     rows = run_check([], tmp_path)
     assert len(rows) == 1 and rows[0]["result"] == "fail" and "no service-account token" in rows[0]["detail"]
+    # Running as yourself still works.
+    rows = run_check(["auth=current_user"], tmp_path)
+    assert {r["check"]: r for r in rows}["summary"]["result"] == "pass"
+
+
+def test_current_user_never_reads_token(fake, tmp_path):
+    def boom(*args):
+        raise AssertionError("token read")
+    fake["config"] = Config({"collector": {"auth": "current_user"}})
+    import dmxcheck as mod
+    mod.sa.read_token = boom
+    rows = run_check([], tmp_path)
+    assert rows[0]["auth_mode"] == "current_user" and fake["connect"] == ["SESSIONKEY"]
+
+
+def test_bad_auth_value_rejected(fake, tmp_path):
+    rows = run_check(["auth=root"], tmp_path)
+    assert not any(r.get("check") == "summary" for r in rows)
 
 
 def test_bad_types_is_a_row(fake, tmp_path):

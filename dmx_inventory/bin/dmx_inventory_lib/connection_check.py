@@ -213,8 +213,8 @@ def run_checks(http_get, config, auth_mode, types, include_openapi=True, clock=t
     if auth_mode == "service_account_token":
         rows.append(_row("credentials", "storage/passwords", PASS, "using the stored service-account token"))
     else:
-        rows.append(_row("credentials", "storage/passwords", WARN,
-                         "no service-account token stored; using your own session (%s)" % auth_mode))
+        rows.append(_row("credentials", "current user", PASS,
+                         "using your own session; the identity row shows who you are"))
     rows.append(check_server(checker))
     identity, user = check_identity(checker)
     rows.append(identity)

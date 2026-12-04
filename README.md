@@ -86,13 +86,16 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
 2. **Create the role** `dmx_inventory_user` (inherits `user`, search access to
    `dmx_inventory`) for people who should see the dashboards.
 3. **Upload the app.** The ready-built package is
-   [`releases/dmx_inventory-0.3.0.spl`](releases/dmx_inventory-0.3.0.spl):
+   [`releases/dmx_inventory-0.4.0.spl`](releases/dmx_inventory-0.4.0.spl):
    ```bash
-   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.3.0.spl
+   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.4.0.spl
    ```
    or *Apps > Manage Apps > Upload app*. Upload runs Splunk's vetting.
-4. **Store the service-account token**, from a machine on the stack's ACS
-   `search-api` allow list. The token's user needs the documented
+4. **Optional: store a service-account token.** There's no compulsory setup:
+   by default everything runs as **your own user** (the person running the
+   search or opening the page). Store a token only if collection should run
+   under a dedicated account. Store it from a machine on the stack's ACS
+   `search-api` allow list. The user (yours or the token's) needs the documented
    capabilities: `edit_data_management_pipeline` (definitions),
    `edit_data_management_pipeline_job` (status), and `edit_datasets` and
    `edit_spl2_datasets` (destinations). These also allow writes. The app only
@@ -102,8 +105,15 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
      https://<stack>.splunkcloud.com:8089/servicesNS/nobody/dmx_inventory/storage/passwords \
      -d name=dmx_service_account -d realm=dmx_inventory --data-urlencode password@token.txt
    ```
-   Without a stored token, the command uses the session of whoever runs it.
-   That's fine for a first test as `sc_admin`.
+   Choose the credentials with `auth=` on the commands, *Run as* on the
+   Connection test page, or `[collector] auth` in `dmx_inventory.conf`:
+   - `auto` (default): the stored token if there is one, otherwise your user;
+   - `current_user`: always your user, and the stored token isn't read;
+   - `token`: the stored token only.
+
+   A scheduled search runs as its owner. To schedule collection as your user
+   without a token, make yourself the owner of *DMX Inventory - Collect*
+   (*Settings > Searches, reports, and alerts > Edit > Edit permissions*).
 5. **Test:** open **Connection test** in the app menu and click *Submit*
    (or run `| dmxcheck`), and download the OpenAPI document from the same
    page. Then run `| dmxcollect dry_run=t` (writes nothing), then
@@ -121,7 +131,7 @@ the same credentials as the collector:
 
 | Check | What it tells you |
 |---|---|
-| `credentials` | Stored service-account token, or your own session as a fallback (warn) |
+| `credentials` | Which credentials are used: your user or the stored token (*Run as*) |
 | `splunk_version` | Splunk Cloud version against the documented minimum for its branch |
 | `identity` | Token user, roles, and any missing documented capabilities |
 | `dmx_app` | This search head serves the Data Management APIs app, version 10.1.2507+ |
@@ -131,14 +141,15 @@ the same credentials as the collector:
 Each check is one `GET` to `127.0.0.1:8089`; nothing is written. Results are
 `pass`, `warn`, `fail`, `skip` (an earlier check failed) or `info`.
 
-**Download OpenAPI document** saves the stack's specification unchanged
-(`dmx-openapi-<host>-<time>.json`) through the app's REST endpoint
-`/services/dmx_inventory/openapi` (`?download=0` shows it inline). Calling it
+**Download OpenAPI document (my user)** and **Download with stored token**
+save the stack's specification unchanged (`dmx-openapi-<host>-<time>.json`)
+through the app's REST endpoint `/services/dmx_inventory/openapi`
+(`?auth=current_user|token|auto`; `?download=0` shows it inline). Calling it
 needs `list_storage_passwords` (`sc_admin` has it). From a workstation:
 
 ```bash
 curl -H "Authorization: Bearer $SPLUNK_TOKEN" -o openapi.json \
-  "https://<stack>.splunkcloud.com:8089/services/dmx_inventory/openapi?output_mode=json"
+  "https://<stack>.splunkcloud.com:8089/services/dmx_inventory/openapi?output_mode=json&auth=current_user"
 ```
 
 ## Mapping the app to the stack's API
@@ -174,6 +185,7 @@ it found. Add the shape in `bin/dmx_inventory_lib/client.py`, and add a real
 | `\| dmxcollect` | Full collection run; one summary row per type |
 | `\| dmxcollect types="pipelines"` | Limit to some of `pipelines,destinations` (`datasets` if configured) |
 | `\| dmxcheck` | Connection test; one row per check, writes nothing |
+| `\| dmxcollect auth=current_user` / `\| dmxcheck auth=current_user` | Run as yourself, ignoring any stored token |
 | `\| dmxcheck types="pipelines" openapi=f` | Test only some list endpoints, skip the OpenAPI document |
 
 Only `admin`/`sc_admin` can run the command or read the stored token
@@ -186,7 +198,7 @@ pip install -r requirements-dev.txt
 pytest -q tests                        # no Splunk needed; probe tests need pwsh
 python3 tools/build_dashboards.py      # regenerate Dashboard Studio views
 python3 tools/package.py              # rebuild releases/dmx_inventory-<version>.spl
-splunk-appinspect inspect releases/dmx_inventory-0.3.0.spl --mode precert --included-tags cloud
+splunk-appinspect inspect releases/dmx_inventory-0.4.0.spl --mode precert --included-tags cloud
 ```
 
 Tests cover parsing, secret scrubbing, diffing, the lock, the chunked
