@@ -64,8 +64,8 @@ def test_session_fallback_and_missing_capability_warn():
         {"username": "admin", "roles": ["sc_admin"], "capabilities": ["edit_datasets"]})}))
     api.routes[OPENAPI.replace("svc_dmx", "admin")] = load_fixture("openapi.json")
     api.routes[BASE.replace("svc_dmx", "admin") + "pipelines"] = load_fixture("pipelines.json")
-    rows, by = run(api, types=["pipelines"], auth="search_session_key")
-    assert by["credentials"]["result"] == "warn"
+    rows, by = run(api, types=["pipelines"], auth="current_user")
+    assert by["credentials"]["result"] == "pass" and by["credentials"]["target"] == "current user"
     assert by["identity"]["result"] == "warn"
     assert "edit_data_management_pipeline_job" in by["identity"]["detail"]
     assert by["list_pipelines"]["result"] == "pass"

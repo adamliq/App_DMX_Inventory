@@ -78,6 +78,13 @@ def test_openapi_endpoint_wiring():
         assert "splunkd/__raw/services/" + w["pattern"] in f.read()
 
 
+def test_setup_is_optional():
+    app = conf("app.conf")
+    assert "setup_view" not in app["ui"]
+    assert app["install"].get("is_configured", "false") == "false"  # AppInspect requires false; no setup_view means no redirect
+    assert DEFAULTS["collector"]["auth"] == "auto"
+
+
 def test_commands_have_metadata_and_searchbnf():
     commands = conf("commands.conf").sections()
     bnf = conf("searchbnf.conf")

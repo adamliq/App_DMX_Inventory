@@ -5,6 +5,7 @@ Usage:
     | dmxcollect                         collect all types, write events + KV store
     | dmxcollect types="pipelines"       limit to some types
     | dmxcollect dry_run=t               fetch and show normalized objects; write nothing
+    | dmxcollect auth=current_user       call DMX as yourself, not the stored token
 """
 
 import json
@@ -20,7 +21,7 @@ from splunklib.searchcommands import (  # noqa: E402
     Configuration, GeneratingCommand, Option, dispatch, validators)
 
 from dmx_inventory_lib import collector  # noqa: E402
-from dmx_inventory_lib.auth import dmx_connection  # noqa: E402
+from dmx_inventory_lib.auth import MODES, AuthError, dmx_connection  # noqa: E402
 from dmx_inventory_lib.client import DmxClient  # noqa: E402
 from dmx_inventory_lib.config import load_config  # noqa: E402
 from dmx_inventory_lib.writer import EventWriter  # noqa: E402
@@ -44,6 +45,8 @@ class DmxCollectCommand(GeneratingCommand):
                    doc="Comma-separated subset of pipelines,destinations,datasets.")
     dry_run = Option(require=False, default=False, validate=validators.Boolean(),
                      doc="Fetch and display only; write no events and no KV store changes.")
+    auth = Option(require=False, default=None, validate=validators.Set(*MODES),
+                  doc="auto, token or current_user (default: [collector] auth).")
 
     def generate(self):
         info = self.metadata.searchinfo
@@ -53,10 +56,10 @@ class DmxCollectCommand(GeneratingCommand):
             config = load_config(local)
             types = collector.parse_types(self.types, config.get("collector", "types"))
 
-            dmx, auth_mode = dmx_connection(sa, local, config, splunkd_uri, "search_session_key")
-            if dmx is None:
-                yield {"object_type": "all", "status": "error",
-                       "error": "no service-account token stored; see the app README"}
+            try:
+                dmx, auth_mode = dmx_connection(sa, local, config, splunkd_uri, self.auth)
+            except AuthError as exc:
+                yield {"object_type": "all", "status": "error", "error": str(exc)}
                 return
             user = sa.current_username(dmx) if config.needs_user() else None
             client = DmxClient(sa.make_http_get(dmx), config, user)

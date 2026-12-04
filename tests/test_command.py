@@ -114,8 +114,20 @@ def test_collect_uses_stored_token_and_writes(fake_sa, tmp_path):
 def test_falls_back_to_session_key_without_token(fake_sa, tmp_path):
     fake_sa["token"] = None
     rows = run_command(["types=datasets"], tmp_path)
-    assert rows[0]["auth_mode"] == "search_session_key"
+    assert rows[0]["auth_mode"] == "current_user"
     assert all(c["bearer_token"] is None for c in fake_sa["connect_calls"])
+
+
+def test_auth_current_user_ignores_stored_token(fake_sa, tmp_path):
+    rows = run_command(["auth=current_user", "dry_run=t", "types=destinations"], tmp_path)
+    assert len(rows) == 4
+    assert all(c["bearer_token"] is None for c in fake_sa["connect_calls"])
+
+
+def test_auth_token_without_token_is_an_error(fake_sa, tmp_path):
+    fake_sa["token"] = None
+    rows = run_command(["auth=token"], tmp_path)
+    assert rows[0]["status"] == "error" and "auth=token but no service-account token" in rows[0]["error"]
 
 
 def test_bad_types_option_reports_error_row(fake_sa, tmp_path):

@@ -7,6 +7,7 @@ Usage:
     | dmxcheck                          version, identity, app, OpenAPI, list endpoints
     | dmxcheck types="pipelines"        limit the list endpoints checked
     | dmxcheck openapi=f                skip the OpenAPI document
+    | dmxcheck auth=current_user        test as yourself, not the stored token
 """
 
 import os
@@ -22,7 +23,7 @@ from splunklib.searchcommands import (  # noqa: E402
 
 from dmx_inventory_lib import collector  # noqa: E402
 from dmx_inventory_lib import connection_check  # noqa: E402
-from dmx_inventory_lib.auth import dmx_connection  # noqa: E402
+from dmx_inventory_lib.auth import MODES, AuthError, dmx_connection  # noqa: E402
 from dmx_inventory_lib.config import load_config  # noqa: E402
 from dmx_inventory_lib import splunk_adapters as sa  # noqa: E402
 
@@ -35,6 +36,8 @@ class DmxCheckCommand(GeneratingCommand):
                    doc="Comma-separated list endpoints to check (default: [collector] types).")
     openapi = Option(require=False, default=True, validate=validators.Boolean(),
                      doc="Also fetch and summarise the OpenAPI document.")
+    auth = Option(require=False, default=None, validate=validators.Set(*MODES),
+                  doc="auto, token or current_user (default: [collector] auth).")
 
     def generate(self):
         info = self.metadata.searchinfo
@@ -42,12 +45,11 @@ class DmxCheckCommand(GeneratingCommand):
             local = sa.connect(info.splunkd_uri, session_key=info.session_key)
             config = load_config(local)
             types = collector.parse_types(self.types, config.get("collector", "types"))
-            dmx, auth_mode = dmx_connection(sa, local, config, info.splunkd_uri, "search_session_key")
-            if dmx is None:
+            try:
+                dmx, auth_mode = dmx_connection(sa, local, config, info.splunkd_uri, self.auth)
+            except AuthError as exc:
                 yield self._out({"step": 1, "check": "credentials", "result": "fail",
-                                 "target": "storage/passwords",
-                                 "detail": "no service-account token stored and "
-                                           "allow_session_key_fallback is false; see Setup"})
+                                 "target": "storage/passwords", "detail": str(exc)})
                 return
             for row in connection_check.run_checks(sa.make_http_get(dmx), config, auth_mode, types,
                                                    include_openapi=self.openapi):

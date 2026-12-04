@@ -36,8 +36,17 @@ credential_realm = <string>
 * storage/passwords realm of the service-account token. Default: dmx_inventory
 credential_name = <string>
 * storage/passwords username of the service-account token. Default: dmx_service_account
+auth = auto | token | current_user
+* Credentials for DMX calls, unless the command's auth= option or the
+  endpoint's ?auth= parameter says otherwise.
+* auto: the stored service-account token if there is one, otherwise the
+  current user's session (if allow_session_key_fallback is true).
+* token: the stored service-account token only.
+* current_user: the session of whoever runs the search or opens the page.
+  The stored token isn't read. A scheduled search runs as its owner.
+* Default: auto
 allow_session_key_fallback = <boolean>
-* If no token is stored, call DMX with the running search's own session key.
+* With auth = auto and no stored token, use the current user's session.
 * Default: true
 lock_ttl_seconds = <positive integer>
 * How long a run lock is honoured before it is treated as abandoned. Default: 600

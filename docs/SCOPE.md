@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.3.0 built (connection test page added), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
+| **Status** | v0.4.0 built (setup optional, runs as the current user), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
 | **Date** | 2026-11-09 |
 | **Source** | *Splunk Cloud Ingest Processor (DMX): Inventory & App Integration Handover*; *Splunk Cloud Ingest Processor pipeline inventory* (engineering handover, 4 Dec 2026) |
 | **Target platform** | Splunk Cloud Platform, **Victoria experience**, with **Ingest Processor** enabled, **clustered search heads** (all confirmed) |
@@ -433,4 +433,19 @@ writes, so a least-privilege role is not read-only.
   allow list.
 - The page uses Simple XML 1.1 without custom JavaScript (no extra vetting
   risk). AppInspect cloud checks: 0 failures.
+
+### v0.4.0: setup is optional; run as the current user
+
+- `app.conf` no longer sets `setup_view` (and no `is_configured`), so
+  Splunk doesn't send users to the Setup page first. Setup is relabelled
+  *Setup (optional)*.
+- New `[collector] auth = auto | token | current_user` (default `auto`), and
+  `auth=` on `| dmxcollect` and `| dmxcheck`, `?auth=` on the OpenAPI
+  endpoint. `current_user` uses the caller's own session and never reads the
+  stored token; `token` refuses to run without one. Runs as the current user
+  are recorded as `auth_mode=current_user` (previously `search_session_key`).
+- Connection test page: *Run as* choice (default *My user*) and a download
+  button per mode.
+- A scheduled search runs as its owner, so scheduled collection without a
+  token needs a real user as the saved search's owner.
 

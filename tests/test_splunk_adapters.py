@@ -291,6 +291,14 @@ def test_openapi_handler_downloads_with_service_token(splunkd):
     inline = h.handle(dict(request, query=[["download", "0"]]))
     assert inline["status"] == 200 and "Content-Disposition" not in inline["headers"]
 
+    before = len(splunkd["requests"])
+    mine = h.handle(dict(request, query=[["auth", "current_user"]]))
+    assert mine["status"] == 200 and mine["headers"]["X-DMX-Auth-Mode"] == "current_user"
+    new = splunkd["requests"][before:]
+    assert not any("storage/passwords" in p for _, p, _ in new)
+    assert {a for _, p, a in new if p.endswith("/openapi/v1")} == {"Splunk SK"}
+    assert h.handle(dict(request, query=[["auth", "root"]]))["status"] == 400
+
 
 def test_openapi_handler_errors(splunkd):
     import dmx_openapi_handler as h

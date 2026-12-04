@@ -2,13 +2,13 @@
 
 GET /services/dmx_inventory/openapi            -> the document as an attachment
 GET /services/dmx_inventory/openapi?download=0 -> the document inline
+GET /services/dmx_inventory/openapi?auth=current_user -> as the caller, not the stored token
 
 From a browser (Connection test page) it's reached through Splunk Web at
 /<locale>/splunkd/__raw/services/dmx_inventory/openapi (see web.conf).
 
-Read-only. Uses the stored service-account token like the collector, or the
-caller's own session if none is stored and the fallback is allowed. The
-document is passed through unchanged after checking it's OpenAPI JSON.
+Read-only. Chooses credentials like the collector ([collector] auth, or
+?auth=auto|token|current_user). The document is passed through unchanged after checking it's OpenAPI JSON.
 """
 
 import json
@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "lib"))
 sys.path.insert(0, HERE)
 
 from dmx_inventory_lib import connection_check  # noqa: E402
-from dmx_inventory_lib.auth import dmx_connection  # noqa: E402
+from dmx_inventory_lib.auth import AuthError, dmx_connection  # noqa: E402
 from dmx_inventory_lib.config import load_config  # noqa: E402
 from dmx_inventory_lib import splunk_adapters as sa  # noqa: E402
 
@@ -61,12 +61,14 @@ def handle(request, adapters=sa):
     session = request.get("session") or {}
     server = request.get("server") or {}
     rest_uri = server.get("rest_uri") or "https://127.0.0.1:8089"
+    query = _query(request)
     try:
         local = adapters.connect(rest_uri, session_key=session.get("authtoken"))
         config = load_config(local)
-        dmx, auth_mode = dmx_connection(adapters, local, config, rest_uri, "request_session_key")
-        if dmx is None:
-            return _error(503, "no service-account token stored and allow_session_key_fallback is false")
+        try:
+            dmx, auth_mode = dmx_connection(adapters, local, config, rest_uri, query.get("auth") or None)
+        except AuthError as exc:
+            return _error(400, str(exc))
         user = adapters.current_username(dmx) if config.needs_user() else None
         path = config.openapi_path(user)
         status, text, error = connection_check.fetch_openapi(adapters.make_http_get(dmx), path)
@@ -77,7 +79,7 @@ def handle(request, adapters=sa):
 
     headers = {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store",
                "X-DMX-Auth-Mode": auth_mode, "X-Content-Type-Options": "nosniff"}
-    if str(_query(request).get("download", "1")).lower() not in ("0", "false", "f", "no"):
+    if str(query.get("download", "1")).lower() not in ("0", "false", "f", "no"):
         headers["Content-Disposition"] = 'attachment; filename="%s"' % filename(server.get("hostname"))
     return {"status": 200, "payload": text, "headers": headers}
 
