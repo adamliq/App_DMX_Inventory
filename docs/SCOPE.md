@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.4.0 built (setup optional, runs as the current user), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
+| **Status** | v0.5.0 built (alternate servicesNS path via Splunk Web), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
 | **Date** | 2026-11-09 |
 | **Source** | *Splunk Cloud Ingest Processor (DMX): Inventory & App Integration Handover*; *Splunk Cloud Ingest Processor pipeline inventory* (engineering handover, 4 Dec 2026) |
 | **Target platform** | Splunk Cloud Platform, **Victoria experience**, with **Ingest Processor** enabled, **clustered search heads** (all confirmed) |
@@ -448,4 +448,18 @@ writes, so a least-privilege role is not read-only.
   button per mode.
 - A scheduled search runs as its owner, so scheduled collection without a
   token needs a real user as the saved search's owner.
+
+### v0.5.0: alternate path through Splunk Web
+
+- The Connection test page has links that call the Data Management Service
+  API directly from the browser as the signed-in user:
+  `/<locale>/splunkd/__raw/servicesNS/<user>/dmx/openapi/v1` and
+  `.../dmx/v1/data/{pipelines,destinations}`, plus the app's own download at
+  `.../servicesNS/<user>/dmx_inventory/dmx_inventory/openapi`. Locale and
+  user come from the `$env:locale$` and `$env:user$` dashboard tokens.
+- `web.conf` exposes `openapi/v1` and `v1/data/*` (up to three levels) for
+  `GET` only. splunkd still checks the user's session and capabilities.
+- Unverified until tried on the stack: whether these expose patterns apply
+  under `servicesNS/<user>/<app>/`, and whether the Data Management app
+  serves its endpoints to Splunk Web this way.
 

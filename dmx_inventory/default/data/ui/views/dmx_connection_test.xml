@@ -53,6 +53,30 @@
   </row>
   <row>
     <panel>
+      <title>Alternate path: direct through Splunk Web (/en-US/splunkd/__raw/servicesNS/)</title>
+      <html>
+        <p>These links skip the app's code: your browser calls the Data Management Service API directly through
+        Splunk Web, as you (<code>$env:user$</code>), at
+        <code>/$env:locale$/splunkd/__raw/servicesNS/$env:user$/dmx/...</code>. Use them to compare with the
+        results above, or if the download buttons fail. They open in a new tab; use <i>Save as</i> to keep a file.</p>
+        <p>
+          <a class="btn btn-primary" href="/$env:locale$/splunkd/__raw/servicesNS/$env:user|u$/dmx/openapi/v1" target="_blank" download="dmx-openapi.json">OpenAPI document (direct)</a>
+          &#160;
+          <a class="btn" href="/$env:locale$/splunkd/__raw/servicesNS/$env:user|u$/dmx/v1/data/pipelines?output_mode=json&amp;offset=0&amp;count=5" target="_blank">Pipelines (first 5)</a>
+          &#160;
+          <a class="btn" href="/$env:locale$/splunkd/__raw/servicesNS/$env:user|u$/dmx/v1/data/destinations?output_mode=json&amp;offset=0&amp;count=5" target="_blank">Destinations (first 5)</a>
+          &#160;
+          <a class="btn" href="/$env:locale$/splunkd/__raw/servicesNS/$env:user|u$/dmx_inventory/dmx_inventory/openapi?output_mode=json&amp;auth=current_user" target="_blank">App download via servicesNS</a>
+        </p>
+        <p>Pipeline and destination responses can contain credentials (for example destination keys). Don't share
+        them without removing secrets. If a link returns 404, the path isn't exposed to Splunk Web on this stack or
+        the resource name differs: check the OpenAPI document, then <code>[api]</code> in
+        <code>dmx_inventory.conf</code>. These links assume the <code>dmx</code> app and <code>/v1/data</code>.</p>
+      </html>
+    </panel>
+  </row>
+  <row>
+    <panel>
       <title>Overall</title>
       <single>
         <search base="checks">

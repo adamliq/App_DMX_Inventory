@@ -93,3 +93,16 @@ def test_commands_have_metadata_and_searchbnf():
     for name in commands:
         assert name + "-command" in bnf
         assert "[commands/%s]" % name in meta
+
+
+def test_alternate_servicesns_path():
+    w = conf("web.conf")
+    patterns = {w[s]["pattern"] for s in w.sections()}
+    assert {"openapi/v1", "v1/data/*", "v1/data/*/*", "v1/data/*/*/*"} <= patterns
+    assert all(w[s]["methods"] == "GET" for s in w.sections())
+    with open(os.path.join(APP, "default", "data", "ui", "views", "dmx_connection_test.xml")) as f:
+        view = f.read()
+    prefix = "/$env:locale$/splunkd/__raw/servicesNS/$env:user|u$/"
+    for target in ("dmx/openapi/v1", "dmx/v1/data/pipelines?", "dmx/v1/data/destinations?",
+                   "dmx_inventory/dmx_inventory/openapi?"):
+        assert 'href="' + prefix + target in view, target

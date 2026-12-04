@@ -86,9 +86,9 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
 2. **Create the role** `dmx_inventory_user` (inherits `user`, search access to
    `dmx_inventory`) for people who should see the dashboards.
 3. **Upload the app.** The ready-built package is
-   [`releases/dmx_inventory-0.4.0.spl`](releases/dmx_inventory-0.4.0.spl):
+   [`releases/dmx_inventory-0.5.0.spl`](releases/dmx_inventory-0.5.0.spl):
    ```bash
-   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.4.0.spl
+   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.5.0.spl
    ```
    or *Apps > Manage Apps > Upload app*. Upload runs Splunk's vetting.
 4. **Optional: store a service-account token.** There's no compulsory setup:
@@ -152,6 +152,23 @@ curl -H "Authorization: Bearer $SPLUNK_TOKEN" -o openapi.json \
   "https://<stack>.splunkcloud.com:8089/services/dmx_inventory/openapi?output_mode=json&auth=current_user"
 ```
 
+**Alternate path.** The same page has links that call the Data Management
+Service API directly through Splunk Web as the signed-in user, without the
+app's code:
+
+```
+/en-US/splunkd/__raw/servicesNS/<user>/dmx/openapi/v1
+/en-US/splunkd/__raw/servicesNS/<user>/dmx/v1/data/pipelines?output_mode=json&count=5
+/en-US/splunkd/__raw/servicesNS/<user>/dmx/v1/data/destinations?output_mode=json&count=5
+/en-US/splunkd/__raw/servicesNS/<user>/dmx_inventory/dmx_inventory/openapi?auth=current_user
+```
+
+The page fills in your locale and username. `web.conf` exposes these paths
+to Splunk Web for `GET` only (`openapi/v1`, `v1/data/*` up to three levels).
+If one returns 404, the path isn't exposed on that stack or the resource
+name differs. Pipeline and destination responses can contain credentials:
+remove secrets before sharing them.
+
 ## Mapping the app to the stack's API
 
 After the probe, compare `openapi.json` with the defaults. Change paths,
@@ -198,7 +215,7 @@ pip install -r requirements-dev.txt
 pytest -q tests                        # no Splunk needed; probe tests need pwsh
 python3 tools/build_dashboards.py      # regenerate Dashboard Studio views
 python3 tools/package.py              # rebuild releases/dmx_inventory-<version>.spl
-splunk-appinspect inspect releases/dmx_inventory-0.4.0.spl --mode precert --included-tags cloud
+splunk-appinspect inspect releases/dmx_inventory-0.5.0.spl --mode precert --included-tags cloud
 ```
 
 Tests cover parsing, secret scrubbing, diffing, the lock, the chunked
