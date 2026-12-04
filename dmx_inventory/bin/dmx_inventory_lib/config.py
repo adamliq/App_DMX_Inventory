@@ -17,6 +17,10 @@ DEFAULTS = {
         # Resource names, pagination and response shapes are still unconfirmed:
         # read them from the stack's OpenAPI document (servicesNS/{user}/dmx/openapi/v1).
         "base_path": "/servicesNS/{user}/dmx/v1/data",
+        # OpenAPI document of the Data Management Service API.
+        "openapi_path": "/servicesNS/{user}/dmx/openapi/v1",
+        # App that serves the Data Management APIs (version check only).
+        "dmx_app": "dmx",
         "pipelines_path": "pipelines",
         "destinations_path": "destinations",
         "datasets_path": "datasets",
@@ -75,16 +79,23 @@ class Config:
         return _truthy(self._data[stanza][key])
 
     def needs_user(self):
-        return "{user}" in self.get("api", "base_path")
+        return any("{user}" in self.get("api", key) for key in ("base_path", "openapi_path"))
+
+    def _expand(self, key, user):
+        value = self.get("api", key)
+        if "{user}" in value:
+            if not user:
+                raise ValueError("[api] %s contains {user} but no username was resolved" % key)
+            value = value.replace("{user}", quote(user, safe=""))
+        return value
 
     def endpoint_path(self, object_type, user=None):
-        base = self.get("api", "base_path").rstrip("/")
-        if "{user}" in base:
-            if not user:
-                raise ValueError("[api] base_path contains {user} but no username was resolved")
-            base = base.replace("{user}", quote(user, safe=""))
+        base = self._expand("base_path", user).rstrip("/")
         leaf = self.get("api", object_type + "_path").strip("/")
         return base + "/" + leaf
+
+    def openapi_path(self, user=None):
+        return self._expand("openapi_path", user)
 
 
 def load_config(service):

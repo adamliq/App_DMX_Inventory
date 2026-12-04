@@ -3,6 +3,14 @@ base_path = <string>
 * Management-port path that the DMX resources sit under. {user} is replaced
   with the username the DMX credentials authenticate as.
 * Default: /servicesNS/{user}/dmx/v1/data
+openapi_path = <string>
+* Management-port path of the Data Management Service API's OpenAPI document,
+  used by | dmxcheck and the OpenAPI download on the Connection test page.
+  {user} is replaced as for base_path.
+* Default: /servicesNS/{user}/dmx/openapi/v1
+dmx_app = <string>
+* Name of the app that serves the Data Management APIs; | dmxcheck checks its
+  version. Default: dmx
 pipelines_path = <string>
 * Path under base_path for pipelines. Default: pipelines
 destinations_path = <string>

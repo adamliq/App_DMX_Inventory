@@ -1,0 +1,266 @@
+"""Connection test for the Data Management Service API (| dmxcheck).
+
+Read-only: every check is a single GET through the injected transport
+``http_get(path, params) -> (status, body_bytes)``. Results are flat rows for
+the Connection test page. Nothing here ever returns a credential.
+"""
+
+import json
+import re
+import time
+
+from .client import HINTS, extract_items
+
+DOCUMENTED_CAPABILITIES = (
+    ("edit_data_management_pipeline", "pipeline definitions"),
+    ("edit_data_management_pipeline_job", "deployment status"),
+    ("edit_datasets", "destination datasets"),
+    ("edit_spl2_datasets", "destination datasets"),
+)
+
+# Documented minimum Splunk Cloud release per branch, and Data Management app.
+CLOUD_MINIMUMS = {
+    (10, 1): (10, 1, 2507, 29),
+    (10, 2): (10, 2, 2510, 24),
+    (10, 3): (10, 3, 2512, 20),
+    (10, 4): (10, 4, 2604, 11),
+    (10, 5): (10, 5, 2605, 11),
+    (10, 6): (10, 6),
+}
+MIN_DMX_APP = (10, 1, 2507)
+
+RELEVANT_OPERATION = re.compile(r"pipeline|destination|dataset|job|status", re.I)
+MAX_LISTED_OPERATIONS = 20
+
+PASS, WARN, FAIL, SKIP, INFO = "pass", "warn", "fail", "skip", "info"
+
+
+def parse_version(text):
+    parts = re.findall(r"\d+", str(text or ""))
+    return tuple(int(p) for p in parts)
+
+
+def fmt_version(version):
+    return ".".join(str(p) for p in version)
+
+
+def cloud_version_result(version_text):
+    """(result, detail) for a Splunk Cloud version against the documented minimums."""
+    version = parse_version(version_text)
+    if len(version) < 2:
+        return WARN, "can't read version %r" % version_text
+    branch = version[:2]
+    minimum = CLOUD_MINIMUMS.get(branch)
+    if minimum is None:
+        if branch > max(CLOUD_MINIMUMS):
+            return PASS, "%s (newer than the documented branches)" % version_text
+        return FAIL, "%s is older than 10.1: the Data Management Service API isn't documented for it" % version_text
+    if version >= minimum:
+        return PASS, "%s (minimum for %s is %s)" % (version_text, fmt_version(branch), fmt_version(minimum))
+    return FAIL, "%s is below the documented minimum %s" % (version_text, fmt_version(minimum))
+
+
+def _row(check, target, result, detail, http_status=None, duration_ms=None):
+    return {"check": check, "target": target, "result": result, "http_status": http_status,
+            "duration_ms": duration_ms, "detail": detail}
+
+
+class Checker:
+    def __init__(self, http_get, clock=time.monotonic):
+        self._get = http_get
+        self._clock = clock
+
+    def get_json(self, path, params=None):
+        """Return (status, payload_or_None, duration_ms, error_or_None)."""
+        start = self._clock()
+        try:
+            status, body = self._get(path, dict(params or {}))
+        except Exception as exc:  # transport failure: timeout, TLS, refused
+            return None, None, self._ms(start), "request failed: %s: %s" % (type(exc).__name__, exc)
+        duration = self._ms(start)
+        if status != 200:
+            return status, None, duration, "HTTP %s: %s" % (status, HINTS.get(status, "unexpected HTTP status"))
+        try:
+            text = body.decode("utf-8") if isinstance(body, bytes) else body
+            return status, json.loads(text), duration, None
+        except ValueError as exc:
+            return status, None, duration, "response isn't JSON: %s" % exc
+
+    def _ms(self, start):
+        return int(round((self._clock() - start) * 1000))
+
+
+def _content(payload):
+    """content of the first Atom-style JSON entry, or {}."""
+    try:
+        return payload["entry"][0]["content"] or {}
+    except (KeyError, IndexError, TypeError):
+        return {}
+
+
+def get_operations(spec):
+    """[(path, operationId, summary)] for every GET operation in an OpenAPI document."""
+    ops = []
+    for path, item in sorted((spec.get("paths") or {}).items()):
+        if isinstance(item, dict) and isinstance(item.get("get"), dict):
+            op = item["get"]
+            ops.append((path, op.get("operationId") or "", op.get("summary") or ""))
+    return ops
+
+
+def check_server(checker):
+    path = "/services/server/info"
+    status, payload, ms, error = checker.get_json(path, {"output_mode": "json"})
+    if error:
+        return _row("splunk_version", path, FAIL, error, status, ms)
+    version = _content(payload).get("version", "")
+    result, detail = cloud_version_result(version)
+    return _row("splunk_version", path, result, detail, status, ms)
+
+
+def check_identity(checker):
+    """Returns (row, username_or_None)."""
+    path = "/services/authentication/current-context"
+    status, payload, ms, error = checker.get_json(path, {"output_mode": "json"})
+    if error:
+        return _row("identity", path, FAIL, error, status, ms), None
+    content = _content(payload)
+    user = content.get("username")
+    roles = content.get("roles") or []
+    caps = set(content.get("capabilities") or [])
+    missing = [name for name, _ in DOCUMENTED_CAPABILITIES if name not in caps]
+    detail = "user=%s roles=%s" % (user, ",".join(roles) if isinstance(roles, list) else roles)
+    if missing:
+        needed = sorted({what for name, what in DOCUMENTED_CAPABILITIES if name in missing})
+        detail += "; missing documented capabilities: %s (needed for %s)" % (
+            ", ".join(missing), ", ".join(needed))
+        result = WARN
+    else:
+        detail += "; has all documented capabilities"
+        result = PASS
+    if not user:
+        return _row("identity", path, FAIL, "current-context returned no username", status, ms), None
+    return _row("identity", path, result, detail, status, ms), user
+
+
+def check_dmx_app(checker, app):
+    path = "/services/apps/local/%s" % app
+    status, payload, ms, error = checker.get_json(path, {"output_mode": "json"})
+    if status == 404:
+        return _row("dmx_app", path, FAIL,
+                    "app %r not found on this search head: use the search head that serves the "
+                    "Data Management APIs, or set [api] dmx_app" % app, status, ms)
+    if error:
+        return _row("dmx_app", path, FAIL, error, status, ms)
+    content = _content(payload)
+    version = content.get("version", "")
+    if str(content.get("disabled")).lower() in ("1", "true"):
+        return _row("dmx_app", path, FAIL, "app %s %s is disabled" % (app, version), status, ms)
+    parsed = parse_version(version)
+    if not parsed:
+        return _row("dmx_app", path, WARN, "can't read version %r" % version, status, ms)
+    if parsed >= MIN_DMX_APP:
+        return _row("dmx_app", path, PASS, "version %s (minimum %s)" % (version, fmt_version(MIN_DMX_APP)),
+                    status, ms)
+    return _row("dmx_app", path, FAIL, "version %s is below the documented minimum %s"
+                % (version, fmt_version(MIN_DMX_APP)), status, ms)
+
+
+def check_openapi(checker, path):
+    status, payload, ms, error = checker.get_json(path)
+    if error:
+        return [_row("openapi", path, FAIL, error, status, ms)]
+    if not isinstance(payload, dict) or not isinstance(payload.get("paths"), dict):
+        return [_row("openapi", path, FAIL, "response has no OpenAPI 'paths'", status, ms)]
+    info = payload.get("info") or {}
+    ops = get_operations(payload)
+    relevant = [op for op in ops if RELEVANT_OPERATION.search("%s %s" % (op[0], op[2]))]
+    rows = [_row("openapi", path, PASS,
+                 "OpenAPI %s, %s %s: %d paths, %d GET operations (%d for pipelines, destinations, jobs or status)"
+                 % (payload.get("openapi") or payload.get("swagger") or "?", info.get("title") or "untitled",
+                    info.get("version") or "", len(payload["paths"]), len(ops), len(relevant)),
+                 status, ms)]
+    for op_path, op_id, summary in relevant[:MAX_LISTED_OPERATIONS]:
+        rows.append(_row("openapi_get", op_path, INFO, " - ".join(x for x in (op_id, summary) if x)))
+    if len(relevant) > MAX_LISTED_OPERATIONS:
+        rows.append(_row("openapi_get", "...", INFO, "%d more; download the document"
+                         % (len(relevant) - MAX_LISTED_OPERATIONS)))
+    return rows
+
+
+def check_resource(checker, config, object_type, path):
+    params = {"output_mode": "json", config.get("api", "offset_param"): 0, config.get("api", "count_param"): 1}
+    status, payload, ms, error = checker.get_json(path, params)
+    check = "list_" + object_type
+    if error:
+        return _row(check, path, FAIL, error, status, ms)
+    try:
+        items, total = extract_items(payload, object_type)
+    except ValueError as exc:
+        return _row(check, path, FAIL, "reachable, but %s" % exc, status, ms)
+    detail = "reachable; response shape recognised"
+    detail += "; total=%s" % total if total is not None else "; no total in the response"
+    detail += "; first page had %d object(s)" % len(items)
+    if items and isinstance(items[0], dict):
+        detail += "; fields: %s" % ", ".join(sorted(items[0])[:15])
+    return _row(check, path, PASS, detail, status, ms)
+
+
+def run_checks(http_get, config, auth_mode, types, include_openapi=True, clock=time.monotonic):
+    """Run every check and return the result rows, ending with a summary row."""
+    checker = Checker(http_get, clock)
+    rows = []
+    if auth_mode == "service_account_token":
+        rows.append(_row("credentials", "storage/passwords", PASS, "using the stored service-account token"))
+    else:
+        rows.append(_row("credentials", "storage/passwords", WARN,
+                         "no service-account token stored; using your own session (%s)" % auth_mode))
+    rows.append(check_server(checker))
+    identity, user = check_identity(checker)
+    rows.append(identity)
+    rows.append(check_dmx_app(checker, config.get("api", "dmx_app")))
+
+    targets = []
+    if include_openapi:
+        targets.append(("openapi", lambda: config.openapi_path(user)))
+    for object_type in types:
+        targets.append((object_type, lambda t=object_type: config.endpoint_path(t, user)))
+    for name, resolve in targets:
+        try:
+            path = resolve()
+        except ValueError as exc:
+            check = "openapi" if name == "openapi" else "list_" + name
+            rows.append(_row(check, "", SKIP, str(exc)))
+            continue
+        if name == "openapi":
+            rows.extend(check_openapi(checker, path))
+        else:
+            rows.append(check_resource(checker, config, name, path))
+
+    counts = {}
+    for row in rows:
+        counts[row["result"]] = counts.get(row["result"], 0) + 1
+    overall = FAIL if counts.get(FAIL) else WARN if counts.get(WARN) or counts.get(SKIP) else PASS
+    detail = ", ".join("%d %s" % (counts[k], k) for k in (PASS, WARN, FAIL, SKIP) if counts.get(k))
+    rows.append(_row("summary", "", overall, detail))
+    for i, row in enumerate(rows, 1):
+        row["step"] = i
+    return rows
+
+
+def fetch_openapi(http_get, path):
+    """Return (status, text, error) for the OpenAPI document, validated as JSON with paths."""
+    try:
+        status, body = http_get(path, {})
+    except Exception as exc:
+        return None, None, "request failed: %s: %s" % (type(exc).__name__, exc)
+    if status != 200:
+        return status, None, "HTTP %s from %s: %s" % (status, path, HINTS.get(status, "unexpected HTTP status"))
+    text = body.decode("utf-8") if isinstance(body, bytes) else body
+    try:
+        spec = json.loads(text)
+    except ValueError as exc:
+        return status, None, "%s didn't return JSON: %s" % (path, exc)
+    if not isinstance(spec, dict) or not isinstance(spec.get("paths"), dict):
+        return status, None, "%s returned JSON without OpenAPI 'paths'" % path
+    return status, text, None

@@ -86,9 +86,9 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
 2. **Create the role** `dmx_inventory_user` (inherits `user`, search access to
    `dmx_inventory`) for people who should see the dashboards.
 3. **Upload the app.** The ready-built package is
-   [`releases/dmx_inventory-0.2.0.spl`](releases/dmx_inventory-0.2.0.spl):
+   [`releases/dmx_inventory-0.3.0.spl`](releases/dmx_inventory-0.3.0.spl):
    ```bash
-   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.2.0.spl
+   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.3.0.spl
    ```
    or *Apps > Manage Apps > Upload app*. Upload runs Splunk's vetting.
 4. **Store the service-account token**, from a machine on the stack's ACS
@@ -104,13 +104,42 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
    ```
    Without a stored token, the command uses the session of whoever runs it.
    That's fine for a first test as `sc_admin`.
-5. **Test:** in Search, run `| dmxcollect dry_run=t` (writes nothing), then
+5. **Test:** open **Connection test** in the app menu and click *Submit*
+   (or run `| dmxcheck`), and download the OpenAPI document from the same
+   page. Then run `| dmxcollect dry_run=t` (writes nothing), then
    `| dmxcollect`.
 6. **Schedule:** enable *DMX Inventory - Collect* in *Settings > Searches,
    reports, and alerts*. Optionally add actions to the change,
    stale-collection and schema-drift alerts and enable them.
 
 All scheduled searches ship disabled.
+
+## Connection test page
+
+*Connection test* (admins only) checks, from the search head itself and with
+the same credentials as the collector:
+
+| Check | What it tells you |
+|---|---|
+| `credentials` | Stored service-account token, or your own session as a fallback (warn) |
+| `splunk_version` | Splunk Cloud version against the documented minimum for its branch |
+| `identity` | Token user, roles, and any missing documented capabilities |
+| `dmx_app` | This search head serves the Data Management APIs app, version 10.1.2507+ |
+| `openapi` | OpenAPI document reachable; GET operations for pipelines, destinations, jobs and status |
+| `list_<type>` | Each list endpoint: HTTP status, whether the response shape is recognised, total, fields |
+
+Each check is one `GET` to `127.0.0.1:8089`; nothing is written. Results are
+`pass`, `warn`, `fail`, `skip` (an earlier check failed) or `info`.
+
+**Download OpenAPI document** saves the stack's specification unchanged
+(`dmx-openapi-<host>-<time>.json`) through the app's REST endpoint
+`/services/dmx_inventory/openapi` (`?download=0` shows it inline). Calling it
+needs `list_storage_passwords` (`sc_admin` has it). From a workstation:
+
+```bash
+curl -H "Authorization: Bearer $SPLUNK_TOKEN" -o openapi.json \
+  "https://<stack>.splunkcloud.com:8089/services/dmx_inventory/openapi?output_mode=json"
+```
 
 ## Mapping the app to the stack's API
 
@@ -122,6 +151,7 @@ Edits replicate across the search head cluster.
 [api]
 # {user} is replaced with the token's username at run time.
 base_path = /servicesNS/{user}/dmx/v1/data
+openapi_path = /servicesNS/{user}/dmx/openapi/v1
 pipelines_path = pipelines
 destinations_path = destinations
 offset_param = offset
@@ -143,6 +173,8 @@ it found. Add the shape in `bin/dmx_inventory_lib/client.py`, and add a real
 | `\| dmxcollect dry_run=t` | Fetch and show normalized objects; write nothing |
 | `\| dmxcollect` | Full collection run; one summary row per type |
 | `\| dmxcollect types="pipelines"` | Limit to some of `pipelines,destinations` (`datasets` if configured) |
+| `\| dmxcheck` | Connection test; one row per check, writes nothing |
+| `\| dmxcheck types="pipelines" openapi=f` | Test only some list endpoints, skip the OpenAPI document |
 
 Only `admin`/`sc_admin` can run the command or read the stored token
 (`metadata/default.meta`).
@@ -154,7 +186,7 @@ pip install -r requirements-dev.txt
 pytest -q tests                        # no Splunk needed; probe tests need pwsh
 python3 tools/build_dashboards.py      # regenerate Dashboard Studio views
 python3 tools/package.py              # rebuild releases/dmx_inventory-<version>.spl
-splunk-appinspect inspect releases/dmx_inventory-0.2.0.spl --mode precert --included-tags cloud
+splunk-appinspect inspect releases/dmx_inventory-0.3.0.spl --mode precert --included-tags cloud
 ```
 
 Tests cover parsing, secret scrubbing, diffing, the lock, the chunked
@@ -171,7 +203,9 @@ and `bin/dmx_inventory_lib/__init__.py`, then rebuild.
 
 ```
 dmx_inventory/            the Splunk app (this is what gets packaged)
-  bin/dmxcollect.py       custom generating command
+  bin/dmxcollect.py       collector command
+  bin/dmxcheck.py         connection test command
+  bin/dmx_openapi_handler.py  REST endpoint for the OpenAPI download
   bin/dmx_inventory_lib/  collector logic (client.py is the only DMX-aware module)
   lib/splunklib/          Splunk SDK for Python 3.0.1 (Apache 2.0), AI extras removed
   default/                confs, dashboards, nav, setup page

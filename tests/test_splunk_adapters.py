@@ -268,3 +268,37 @@ def test_end_to_end_subprocess(splunkd, tmp_path):
     dmx_auth = {a for _, p, a in splunkd["requests"] if p.startswith(dmx_paths)}
     other_auth = {a for _, p, a in splunkd["requests"] if not p.startswith(dmx_paths)}
     assert dmx_auth == {"Bearer DMXTOKEN"} and other_auth == {"Splunk SK"}
+
+
+def test_openapi_handler_downloads_with_service_token(splunkd):
+    import dmx_openapi_handler as h
+    from conftest import load_fixture
+
+    splunkd["openapi"] = load_fixture("openapi.json")
+    request = {"method": "GET", "query": [["output_mode", "json"]],
+               "session": {"authtoken": "SK", "user": "admin"},
+               "server": {"rest_uri": splunkd["uri"], "hostname": "sh-i-123"}}
+    response = h.OpenApiHandler().handle(json.dumps(request))
+    assert response["status"] == 200
+    assert json.loads(response["payload"]) == splunkd["openapi"]
+    disposition = response["headers"]["Content-Disposition"]
+    assert disposition.startswith('attachment; filename="dmx-openapi-sh-i-123-') and disposition.endswith('.json"')
+    assert response["headers"]["X-DMX-Auth-Mode"] == "service_account_token"
+    openapi_auth = [a for _, p, a in splunkd["requests"] if p.endswith("/openapi/v1")]
+    assert openapi_auth == ["Bearer DMXTOKEN"]
+    assert "DMXTOKEN" not in json.dumps(response)
+
+    inline = h.handle(dict(request, query=[["download", "0"]]))
+    assert inline["status"] == 200 and "Content-Disposition" not in inline["headers"]
+
+
+def test_openapi_handler_errors(splunkd):
+    import dmx_openapi_handler as h
+
+    request = {"method": "GET", "session": {"authtoken": "SK"}, "server": {"rest_uri": splunkd["uri"]}}
+    missing = h.handle(request)  # fake serves no OpenAPI document yet
+    assert missing["status"] == 404 and "endpoint not found" in json.loads(missing["payload"])["error"]
+    assert h.handle(dict(request, method="POST"))["status"] == 405
+    remote = h.handle(dict(request, server={"rest_uri": "https://stack.splunkcloud.com:8089"}))
+    assert remote["status"] == 500 and "non-loopback" in json.loads(remote["payload"])["error"]
+    assert h.filename("sh 1/x", 0) == "dmx-openapi-sh-1-x-19700101-000000.json"

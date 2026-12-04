@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.2.0 built, aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
+| **Status** | v0.3.0 built (connection test page added), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
 | **Date** | 2026-11-09 |
 | **Source** | *Splunk Cloud Ingest Processor (DMX): Inventory & App Integration Handover*; *Splunk Cloud Ingest Processor pipeline inventory* (engineering handover, 4 Dec 2026) |
 | **Target platform** | Splunk Cloud Platform, **Victoria experience**, with **Ingest Processor** enabled, **clustered search heads** (all confirmed) |
@@ -416,3 +416,21 @@ status against the Pipelines UI.
 
 Open question 2 (§13) now has more weight: the documented capabilities allow
 writes, so a least-privilege role is not read-only.
+
+### v0.3.0: Connection test page
+
+- **Connection test** view (admins only) runs `| dmxcheck`: credentials,
+  Splunk Cloud version, identity and documented capabilities, Data Management
+  app version, OpenAPI document, and one `GET` (count=1) per list endpoint.
+  The same checks as the Phase 0 probe, but from the search head with the
+  collector's credentials, so it also covers network and token issues the
+  workstation probe can't see.
+- **Download OpenAPI document** button: persistent REST endpoint
+  `/services/dmx_inventory/openapi` (`restmap.conf`, exposed to Splunk Web
+  in `web.conf`), requires `list_storage_passwords`. Returns the document
+  unchanged as an attachment after checking it's OpenAPI JSON. This covers
+  the handover's first acceptance item without a workstation on the ACS
+  allow list.
+- The page uses Simple XML 1.1 without custom JavaScript (no extra vetting
+  risk). AppInspect cloud checks: 0 failures.
+

@@ -9,6 +9,9 @@ export = none
 [commands/dmxcollect]
 access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
 
+[commands/dmxcheck]
+access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
+
 [savedsearches]
 access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
 
@@ -16,6 +19,9 @@ access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
 access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
 
 [views/setup]
+access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
+
+[views/dmx_connection_test]
 access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
 
 # The collector state collection holds the run lock; users don't need it.
