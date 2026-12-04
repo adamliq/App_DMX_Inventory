@@ -63,7 +63,8 @@ def preview(client, types, config):
             yield record
 
 
-def run(client, stores, writer, config, types, owner, auth_mode, now=time.time, log=None):
+def run(client, stores, writer, config, types, owner, auth_mode, now=time.time, log=None,
+        method=None, methods_tried=None):
     """Run one collection. Returns (collector_event, summary_rows)."""
     started = now()
     collection_id = str(uuid.uuid4())
@@ -152,6 +153,10 @@ def run(client, stores, writer, config, types, owner, auth_mode, now=time.time, 
     status = "success" if not failed else ("failed" if len(failed) == len(details) else "partial")
     collector_event = dict(envelope, status=status, app_version=__version__, auth_mode=auth_mode,
                            duration_ms=int((now() - started) * 1000), types=details)
+    if method:
+        collector_event["method"] = method
+    if methods_tried:
+        collector_event["methods_tried"] = methods_tried
     writer.write("dmx:collector", collector_event)
     writer.flush()
     return collector_event, rows

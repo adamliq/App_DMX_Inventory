@@ -86,6 +86,18 @@ def extract_items(payload, object_type):
     raise ValueError("unrecognised response shape; top-level keys: %s" % sorted(payload.keys()))
 
 
+class StaticClient:
+    """Serves objects that were fetched some other way (search results, files)."""
+
+    def __init__(self, items_by_type):
+        self._items = items_by_type
+
+    def fetch(self, object_type):
+        if object_type not in self._items:
+            return FetchResult(object_type, False, None, [], "no data supplied for %s" % object_type, 0)
+        return FetchResult(object_type, True, None, list(self._items[object_type]), None, 0)
+
+
 class DmxClient:
     def __init__(self, http_get, config, user=None):
         self._get = http_get

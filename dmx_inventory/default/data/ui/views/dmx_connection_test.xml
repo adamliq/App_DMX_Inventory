@@ -162,6 +162,11 @@ curl -H "Authorization: Bearer $$SPLUNK_TOKEN" -o openapi.json \
         and <code>-</code> in place of the username. Each method requests the OpenAPI document and the first list
         endpoint once. The <b>recommended</b> row gives the settings for <code>local/dmx_inventory.conf</code>.
         This part reads the stored token if there is one, whatever <b>Run as</b> says.</p>
+        <p>You don't have to apply the settings by hand: with <code>[collector] method = auto</code> (the default)
+        <code>| dmxcollect</code> picks the first working method itself on every run and records it in the run
+        history. If none of these work but <code>| rest</code> or the browser links do, collect with
+        <code>| rest ... | dmxingest object_type=pipelines</code> or <code>scripts/dmx_collect_remote.py</code>
+        instead (README, "Collection methods").</p>
       </html>
       <table>
         <search base="checks">

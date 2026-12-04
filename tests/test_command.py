@@ -133,3 +133,39 @@ def test_auth_token_without_token_is_an_error(fake_sa, tmp_path):
 def test_bad_types_option_reports_error_row(fake_sa, tmp_path):
     rows = run_command(["types=pipes"], tmp_path)
     assert rows[0]["status"] == "error" and "unknown type" in rows[0]["error"]
+
+
+def _nobody_only(fake_sa, monkeypatch, config=None):
+    api = FakeApi({"/servicesNS/nobody/dmx/v1/data/pipelines": load_fixture("pipelines.json")})
+    monkeypatch.setattr(dmxcollect.sa, "make_http_get", lambda service: api)
+    if config:
+        monkeypatch.setattr(dmxcollect, "load_config", lambda service: config)
+    return api
+
+
+def test_auto_method_falls_back_to_another_user_context(fake_sa, tmp_path, monkeypatch):
+    api = _nobody_only(fake_sa, monkeypatch)
+    rows = run_command(["types=pipelines"], tmp_path)
+    assert rows[0]["status"] == "ok" and rows[0]["method"] == "token + nobody"
+    event = fake_sa["submit"].events("dmx:collector")[0]
+    assert event["method"] == "token + nobody"
+    assert [t["method"] for t in event["methods_tried"]] == ["token + user", "session + user", "token + nobody"]
+    assert [t["ok"] for t in event["methods_tried"]] == [False, False, True]
+    # Each failed candidate cost exactly one small request.
+    probes = [p for path, p in api.calls if p.get("count") == 1]
+    assert len(probes) == 3
+
+
+def test_method_configured_does_not_fall_back(fake_sa, tmp_path, monkeypatch):
+    _nobody_only(fake_sa, monkeypatch, Config({"collector": {"method": "configured"}}))
+    rows = run_command(["types=pipelines"], tmp_path)
+    assert rows[0]["status"] == "error" and rows[0]["http_status"] == "404"
+    assert "methods_tried" not in fake_sa["submit"].events("dmx:collector")[0]
+
+
+def test_auto_method_when_nothing_works_reports_the_configured_error(fake_sa, tmp_path, monkeypatch):
+    monkeypatch.setattr(dmxcollect.sa, "make_http_get", lambda service: FakeApi({}))
+    rows = run_command(["types=pipelines"], tmp_path)
+    assert rows[0]["status"] == "error" and rows[0]["method"] == "token + user"
+    event = fake_sa["submit"].events("dmx:collector")[0]
+    assert event["status"] == "failed" and len(event["methods_tried"]) == 6

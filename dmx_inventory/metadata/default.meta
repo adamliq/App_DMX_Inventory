@@ -12,6 +12,9 @@ access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
 [commands/dmxcheck]
 access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
 
+[commands/dmxingest]
+access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
+
 [savedsearches]
 access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
 

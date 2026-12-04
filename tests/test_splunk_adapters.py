@@ -111,6 +111,11 @@ class FakeSplunkd(BaseHTTPRequestHandler):
             entries = [(s, NS + "configs/conf-dmx_inventory/" + s, dict(v, **{"eai:appName": "dmx_inventory"}))
                        for s, v in st["conf"].items()]
             return self._send(200, atom(entries), "text/xml")
+        if path == "/services/collector/raw":
+            if self.headers.get("Authorization") != "Splunk HECTOKEN":
+                return self._send(403, b'{"text":"Invalid token","code":4}')
+            st.setdefault("hec", []).append((query, self._body().decode()))
+            return self._send(200, b'{"text":"Success","code":0}')
         if path == "/services/receivers/simple":
             st["submitted"].append((query, self._body().decode()))
             return self._send(200, b"{}")
