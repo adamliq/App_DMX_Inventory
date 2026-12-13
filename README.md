@@ -73,6 +73,12 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
 ```
 
 - Read-only: only `GET` calls to DMX.
+- Per pipeline, it also requests the full definition
+  (`pipelines/{id}`, only when the list has no SPL2) and the deployment
+  status (`pipelines/{id}/status`: `APPLYING`, `APPLIED`, `UNKNOWN`, ...).
+  A failed status lookup is recorded as `unknown`. Destinations are listed
+  with `?runtime=INGEST`. `[collector] fetch_detail`, `fetch_status` and
+  `[api] *_query` control this.
 - Credential-like fields (`password`, `secret`, `token`, `apiKey`,
   `secretAccessKey`, ...) are redacted before anything is indexed or stored.
 - A failed fetch never updates the baseline, so it can't produce false
@@ -88,9 +94,9 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
 2. **Create the role** `dmx_inventory_user` (inherits `user`, search access to
    `dmx_inventory`) for people who should see the dashboards.
 3. **Upload the app.** The ready-built package is
-   [`releases/dmx_inventory-0.9.0.spl`](releases/dmx_inventory-0.9.0.spl):
+   [`releases/dmx_inventory-0.11.4.spl`](releases/dmx_inventory-0.11.4.spl):
    ```bash
-   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.9.0.spl
+   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.11.4.spl
    ```
    or *Apps > Manage Apps > Upload app*. Upload runs Splunk's vetting.
 4. **Optional: store a service-account token.** There's no compulsory setup:
@@ -100,7 +106,8 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
    `search-api` allow list. The user (yours or the token's) needs the documented
    capabilities: `edit_data_management_pipeline` (definitions),
    `edit_data_management_pipeline_job` (status), and `edit_datasets` and
-   `edit_spl2_datasets` (destinations). These also allow writes. The app only
+   `edit_spl2_datasets` (destinations). `admin_all_objects` also covers the two
+   pipeline ones. These also allow writes. The app only
    makes `GET` requests, but treat the token as privileged.
    ```bash
    curl -u <admin_user> \
@@ -137,8 +144,10 @@ the same credentials as the collector:
 | `splunk_version` | Splunk Cloud version against the documented minimum for its branch |
 | `identity` | Token user, roles, and any missing documented capabilities |
 | `dmx_app` | This search head serves the Data Management APIs app, version 10.1.2507+ |
-| `openapi` | OpenAPI document reachable; GET operations for pipelines, destinations, jobs and status |
-| `list_<type>` | Each list endpoint: HTTP status, whether the response shape is recognised, total, fields |
+| `openapi` | OpenAPI document reachable (JSON or YAML); GET operations for pipelines, destinations, jobs and status |
+| `openapi_get` | One contract operation and how to call it. The contract lists paths under `/servicesNS/{user}/{app}/dms/v1alpha1/data`; only the part after `/data` goes on `[api] base_path` |
+| `openapi_coverage` | Which of the GET operations this app uses are in the contract |
+| `list_<type>` | Each list endpoint: HTTP status (with the API's own error message on failure), whether the response shape is recognised, total, fields |
 
 Each check is one `GET` to `127.0.0.1:8089`; nothing is written. Results are
 `pass`, `warn`, `fail`, `skip` (an earlier check failed) or `info`.
@@ -150,7 +159,7 @@ through the app's REST endpoint `/services/dmx_inventory/openapi`
 needs `list_storage_passwords` (`sc_admin` has it). From a workstation:
 
 ```bash
-curl -H "Authorization: Bearer $SPLUNK_TOKEN" -o openapi.json \
+curl -H "Authorization: Bearer $SPLUNK_TOKEN" -H "Accept: application/yaml" -o openapi.yaml \
   "https://<stack>.splunkcloud.com:8089/services/dmx_inventory/openapi?output_mode=json&auth=current_user"
 ```
 
@@ -267,7 +276,8 @@ Not implemented, and why:
 
 ## Mapping the app to the stack's API
 
-After the probe, compare `openapi.json` with the defaults. Change paths,
+After the probe, compare `openapi.json` (or `openapi.yaml`: Splunk documents
+the contract as YAML, and the probe saves whichever the stack returns) with the defaults. Change paths,
 pagination and filters without touching code, in `local/dmx_inventory.conf`.
 Edits replicate across the search head cluster.
 
@@ -284,6 +294,13 @@ count_param = count
 [collector]
 types = pipelines,destinations
 runtime_include = INGEST
+fetch_detail = auto        # auto | always | never
+fetch_status = true
+
+[api]
+destinations_query = runtime=INGEST
+pipelines_detail_path = pipelines/{id}
+pipelines_status_path = pipelines/{id}/status
 ```
 
 If the response shape isn't recognised, the error says which top-level keys
@@ -313,7 +330,7 @@ pip install -r requirements-dev.txt
 pytest -q tests                        # no Splunk needed; probe tests need pwsh
 python3 tools/build_dashboards.py      # regenerate Dashboard Studio views
 python3 tools/package.py              # rebuild releases/dmx_inventory-<version>.spl
-splunk-appinspect inspect releases/dmx_inventory-0.9.0.spl --mode precert --included-tags cloud
+splunk-appinspect inspect releases/dmx_inventory-0.11.4.spl --mode precert --included-tags cloud
 ```
 
 Tests cover parsing, secret scrubbing, diffing, the lock, the chunked

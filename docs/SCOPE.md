@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.9.0 built (collection methods on the test screen), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
+| **Status** | v0.11.4 built (field names, paging and contract paths from Splunk's API walkthrough), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
 | **Date** | 2026-11-09 |
 | **Source** | *Splunk Cloud Ingest Processor (DMX): Inventory & App Integration Handover*; *Splunk Cloud Ingest Processor pipeline inventory* (engineering handover, 4 Dec 2026) |
 | **Target platform** | Splunk Cloud Platform, **Victoria experience**, with **Ingest Processor** enabled, **clustered search heads** (all confirmed) |
@@ -556,4 +556,165 @@ user context in the `dmx_api_data` macro.
   used and any error. All use `dry_run=t`, so the page never writes.
 - Commands for the two outside-Splunk methods.
 - Dry-run rows now carry `method` and `auth_mode`.
+
+### v0.10.0: review against the Splunk Community API walkthrough
+
+**Source.** *Manage Ingest Processor pipelines end to end with APIs*
+(Splunk Community Blog, ba-p/764440) and its Edge Processor companion
+(ba-p/764436). The pages refuse automated access (HTTP 403), so this is
+based on search-engine summaries of them, not the full text. Request and
+response bodies were not visible. Re-check against the page or the stack's
+OpenAPI document.
+
+**What the summaries show.**
+
+- `$DM_API` is `servicesNS/{user}/dmx/v1/data` (confirms the base path).
+- `$DM_API/pipelines/$PIPELINE_ID` (one pipeline),
+  `$DM_API/pipelines/$PIPELINE_ID/status`, `.../apply`.
+- `$DM_API/destinations?runtime=EDGE`: destinations take a `runtime`
+  query parameter.
+- Pipelines carry `runtime: "INGEST"`; the API rejects `processorIds` for
+  INGEST pipelines with 400.
+- Status values `APPLYING`, `APPLIED` and `UNKNOWN`; `APPLYING` and
+  `UNKNOWN` can be temporary; applying took a few seconds to about 40.
+- 403 when a capability is missing; 412 when the tenant's pipelines
+  workspace was never initialised.
+
+**Fixed or added.**
+
+| Change | Detail |
+|---|---|
+| Deployment status | `GET pipelines/{id}/status` per pipeline into `deployment_status` (the record's `status`). A failed lookup is `unknown` and never fails the run; if the operation doesn't exist (404/405 on the first pipeline) it stops asking. Not part of the change hash |
+| Full definition | `GET pipelines/{id}` when the list entry has no SPL2 (`fetch_detail = auto`), merged over the list entry. If only some pipelines return it the run fails for pipelines and the baseline is kept (otherwise missing SPL2 would look like a modification); if none do, list data is used |
+| Destinations | Listed with `?runtime=INGEST` (`[api] destinations_query`). HTTP 400 with extra parameters triggers one retry without them |
+| Error hints | 412: initialise the pipelines workspace in the UI; 400: a rejected parameter |
+| Connection test | New rows `detail_pipeline` (is SPL2 in the detail or the list?) and `status_pipeline` (the status value); the destinations row says whether `?runtime=INGEST` was accepted |
+| Settings | `[api] pipelines_query`, `destinations_query`, `datasets_query`, `pipelines_detail_path`, `pipelines_status_path`; `[collector] fetch_detail`, `fetch_status`, `max_enrich_requests`; `deployment` added to `hash_exclude_fields` |
+
+This closes items 1 and 3 of "Not done yet" in the handover section above,
+except the separate 5-minute status schedule: status is collected with each
+run. `| dmxingest` doesn't do the per-pipeline requests, because it has no
+API client; the remote script does.
+
+**Still open.** Field names in the detail and status responses (the code
+accepts `status`, `deploymentStatus`, `deployment_status`, `state`, and
+several SPL2 names), whether pipelines accept `?runtime=INGEST` (left off
+by default, filtered locally), pagination, and destination bindings.
+
+### v0.11.0: corrections from the full article
+
+**Source.** The same article, now read in full from a PDF the app owner
+supplied. This replaces the search-summary reading above.
+
+**What the article shows.**
+
+- The contract (`openapi/v1`) lists operations under
+  `/servicesNS/{user}/{app}/dms/v1alpha1/data`. That prefix is not called.
+  The part after `/data` is appended to `servicesNS/{user}/dmx/v1/data`.
+- Auth is basic (`-u user:password`) or `Authorization: Bearer <token>`.
+- Capabilities: `edit_data_management_pipeline` **or** `admin_all_objects`
+  (create, read, delete); `edit_data_management_pipeline_job` **or**
+  `admin_all_objects` (apply, cancel, status).
+- A pipeline has `id`, `name`, `description`, `runtime: "INGEST"`,
+  `pipelineBody` (the SPL2), `sampleData` and `sourceFilters`
+  (`[{key, operator, values}]`). INGEST pipelines carry no destination
+  binding: `$destination` is a reserved, system-managed sink.
+- `GET pipelines/{id}/status` returns `.status`: `APPLYING`, `APPLIED`,
+  `UNKNOWN`, `FAILED` or `CANCELED`. A pipeline that was created and never
+  applied reports `CANCELED`.
+- 412 `precondition-failed`: the response `message` holds the URL to open
+  to initialise the workspace.
+- A HEC token with indexer acknowledgment needs
+  `X-Splunk-Request-Channel`.
+- The article never lists pipelines or destinations, so the list
+  operations, pagination and `?runtime=` on a list are still unconfirmed.
+  The earlier note about `destinations?runtime=EDGE` came from the Edge
+  Processor companion article's summary.
+
+**Fixed or added.**
+
+| Change | Detail |
+|---|---|
+| SPL2 field | `pipelineBody` is read first. Before this, an article-shaped pipeline had an empty `pipeline_spl2` and `fetch_detail = auto` made a detail request per pipeline for nothing |
+| Source filter | `sourceFilters` is read into `source_filter` |
+| Phase 0 probe | Contract paths are reduced to the part after `/data` before use. With the real prefix the probe previously found no list operations (every path had two placeholders) and would have called a wrong base. `summary.json` now gives both `path` and `resource` per operation, and `resource_base` always ends in `/v1/data` |
+| Connection test | `openapi_get` rows say how to call each operation; new `openapi_coverage` row; `admin_all_objects` counts for the two pipeline capabilities |
+| Error text | Failures include the API's own `message` (first 400 characters), so a 412 shows the URL to open |
+| Remote script | HEC submits send one `X-Splunk-Request-Channel` per run |
+
+### v0.11.1: the *List pipelines* API reference
+
+**Source.** The Data Management Service API reference page *List
+pipelines*, pasted by the app owner.
+
+**Confirmed.** `GET /servicesNS/{user}/dmx/v1/data/pipelines`, bearer
+auth, query parameters `count` (0 = all), `offset` (default 0) and
+`jobId`. No `runtime` parameter, so EDGE pipelines are filtered locally.
+The response is `{"items": [...], "pagination": {"total", "perPage",
+"offset"}}`. The list carries `pipelineBody`, so no detail request is
+needed. Items also have `parameters` (`[{name, type: "DESTINATION",
+destinationId, destinationName}]`), `createdAt`, `updatedAt`,
+`publishedAt`, `createdBy`, `updatedBy`. No status field: status comes
+from `pipelines/{id}/status`.
+
+| Change | Detail |
+|---|---|
+| Paging | `pagination.total` is read (Python and the probe). Before, a server page cap below `page_size` (the example shows `perPage: 30`, the app asks for 100) would have ended collection after the first page |
+| Destination bindings | `parameters[].destinationId` of type `DESTINATION` fills `destination_ids`, so the "used by" view on the Destinations dashboard works with the documented shape |
+| Change detection | `publishedAt` is left out of the hash: applying a pipeline is not a definition change |
+
+### v0.11.2: the *List destinations* API reference
+
+**Confirmed.** `GET .../v1/data/destinations` with `count`, `offset` and
+`runtime` (`EDGE` or `INGEST`), so the default `destinations_query =
+runtime=INGEST` is right. Same `items` / `pagination` envelope. Items have
+`id`, `name`, `resourceName`, `namespace`, `kind` (`AWSS3`, `AWS_S3`,
+`AZURE_ABS`, `GEFYRA`, `HECEXPORTER`, `INDEXER`, `MDL_RAW`, `O11YCONTEXT`),
+`description` and the created/updated fields. No runtime or status field,
+and no connection settings, so there are no secrets in the list. The token
+may be a splunkd token or a session key (the app exchanges it itself),
+which supports the "my user" mode.
+
+| Change | Detail |
+|---|---|
+| `resource_name` | `resourceName` is stored on destinations and in the lookup. The "used by" join matches a pipeline's reference against id, name or resource name |
+
+`kind` already mapped to `destination_type`.
+
+### v0.11.3: the *Get the DMS public OpenAPI document* reference
+
+**What the page shows.** `GET .../dmx/openapi/v1` returns the DMS-generated
+specification verbatim as a string, requested with `Accept:
+application/yaml`, cached in the app for one hour. Its paths are
+DMS-relative (matches the prefix handling added in v0.11.0). Responses:
+200, 401, 403, 500, 502, 503.
+
+| Change | Detail |
+|---|---|
+| YAML contract | The connection test, the download endpoint and the PowerShell probe required JSON and would have failed the `openapi` check or refused the download. They now accept YAML. Splunk's Python and PowerShell have no YAML parser, so a line scan extracts the version, title and each path's operations; the document itself is passed on unchanged |
+| Download | The file is named `.yaml` or `.json` and served with the matching content type |
+| Probes | `phase0_probe.ps1` saves `openapi.yaml` or `openapi.json`; `phase0_probe.sh` lists the paths of a YAML document |
+
+The app doesn't send `Accept: application/yaml` itself. If the stack
+refuses the request without it (HTTP 406), that needs a follow-up.
+
+### v0.11.4: the *Get pipeline* reference
+
+**What the page shows.** `GET .../v1/data/pipelines/{id}` returns the same
+object as a list item, with one difference: `parameters[].destinationId`
+is "returned when retrieving a single pipeline; omitted from the list
+response". `destinationId` is the destination's `id` from the
+Destinations API. `publishedAt` is a storage timestamp, not a deployment
+status. `sourceFilters[].operator` is one of `EQUAL`, `IN`, `LIKE`,
+`MATCH`, `GREATER`, `LESS` (and `_EQUAL` forms), each with a `NOT_` form,
+plus `IS_NULL` / `IS_NOT_NULL`.
+
+| Change | Detail |
+|---|---|
+| Destination bindings | `fetch_detail = auto` now also reads the single pipeline when a list entry has a `DESTINATION` binding without `destinationId`. Without this, `destination_ids` held the destination's name instead of its id. Pipelines with no bindings (the article says INGEST pipelines have none) cost no extra request |
+
+**Still open.** Nothing from the reference pages. Whether a pipeline's `destinationId` is the
+destination's `id` or its `resourceName` is not stated; the join accepts
+either. `createdBy`, `createdAt` and `publishedAt` are kept in the raw
+event but have no lookup column.
 

@@ -34,8 +34,17 @@ code=$(get "${base}/openapi/v1" "$out/openapi.json")
 echo "openapi/v1      HTTP $code -> $out/openapi.json"
 if [ "$code" = 200 ]; then
   python3 - "$out/openapi.json" <<'PY'
-import json, sys
-spec = json.load(open(sys.argv[1]))
+import json, re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+try:
+    spec = json.loads(text)
+except ValueError:  # the contract is documented as YAML: list its path keys
+    print("  (YAML document) paths:")
+    for line in text.splitlines():
+        m = re.match(r"""^ +["']?(/[^"':]*)["']?:\s*$""", line)
+        if m:
+            print("  " + m.group(1))
+    sys.exit(0)
 for path, ops in sorted(spec.get("paths", {}).items()):
     if "get" in ops:
         print("  GET %-50s %s" % (path, ops["get"].get("operationId", "")))

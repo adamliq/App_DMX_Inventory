@@ -1,6 +1,6 @@
 """Configuration defaults and loading from dmx_inventory.conf."""
 
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote
 
 APP_NAME = "dmx_inventory"
 
@@ -24,6 +24,15 @@ DEFAULTS = {
         "pipelines_path": "pipelines",
         "destinations_path": "destinations",
         "datasets_path": "datasets",
+        # Extra query parameters per list request. Destinations are listed
+        # per runtime (destinations?runtime=INGEST). If the API rejects the
+        # parameters with HTTP 400 the request is repeated without them.
+        "pipelines_query": "",
+        "destinations_query": "runtime=INGEST",
+        "datasets_query": "",
+        # Per-pipeline operations, relative to base_path. Empty disables one.
+        "pipelines_detail_path": "pipelines/{id}",
+        "pipelines_status_path": "pipelines/{id}/status",
         "offset_param": "offset",
         "count_param": "count",
         "page_size": "100",
@@ -47,13 +56,20 @@ DEFAULTS = {
         "max_batch_bytes": "1000000",
         # Object types collected by default. The documentation lists pipelines
         # and destinations; a separate datasets resource is not documented.
+        # Fetch each pipeline's full definition: auto (only when the list
+        # has no SPL2), always or never.
+        "fetch_detail": "auto",
+        # Fetch each pipeline's deployment status (APPLYING, APPLIED, ...).
+        "fetch_status": "true",
+        # Upper limit on detail and status requests per run.
+        "max_enrich_requests": "1000",
         "types": "pipelines,destinations",
         # Keep only pipelines whose runtime is in this list (Ingest Processor).
         # EDGE pipelines (Edge Processor) are excluded. Objects with no runtime
         # field are kept and counted, because the field name is unconfirmed.
         "runtime_include": "INGEST",
         # Top-level fields ignored for change detection (transient state).
-        "hash_exclude_fields": "status,state,deploymentStatus,deployment_status,applied,"
+        "hash_exclude_fields": "status,state,deploymentStatus,deployment_status,deployment,applied,publishedAt,"
                                "observedAt,observed_at,lastObserved,health,healthStatus",
     },
 }
@@ -99,6 +115,18 @@ class Config:
         base = self._expand("base_path", user).rstrip("/")
         leaf = self.get("api", object_type + "_path").strip("/")
         return base + "/" + leaf
+
+    def extra_query(self, object_type):
+        """Extra list-request parameters for this type, as a dict."""
+        return dict(parse_qsl(self._data["api"].get(object_type + "_query", "").lstrip("?")))
+
+    def item_path(self, object_type, kind, object_id, user=None):
+        """Path of a per-object operation (kind: detail or status), or None if disabled."""
+        template = self._data["api"].get("%s_%s_path" % (object_type, kind), "").strip("/")
+        if not template:
+            return None
+        base = self._expand("base_path", user).rstrip("/")
+        return base + "/" + template.replace("{id}", quote(str(object_id), safe=""))
 
     def openapi_path(self, user=None):
         return self._expand("openapi_path", user)

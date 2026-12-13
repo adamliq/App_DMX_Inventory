@@ -36,12 +36,12 @@ def is_secret_key(key):
 
 ID_KEYS = ("id", "_key", "uuid", "pipelineId", "destinationId", "datasetId", "name")
 NAME_KEYS = ("name", "displayName", "label", "title", "id")
-STATUS_KEYS = ("status", "state", "deploymentStatus", "deployment_status")
+STATUS_KEYS = ("deployment_status", "status", "state", "deploymentStatus")
 MODIFIED_TIME_KEYS = ("modified", "updated", "updatedAt", "updated_at", "lastModified",
                       "last_modified", "modifiedAt", "modified_at", "lastUpdated")
 MODIFIED_BY_KEYS = ("modifiedBy", "modified_by", "updatedBy", "updated_by", "lastModifiedBy")
-SPL2_KEYS = ("spl2", "spl", "SPL2", "pipeline", "definition", "query", "module")
-SOURCE_FILTER_KEYS = ("partitions", "partition", "sourceType", "sourcetype", "source_filter",
+SPL2_KEYS = ("pipelineBody", "spl2", "spl", "SPL2", "pipeline", "definition", "query", "module")
+SOURCE_FILTER_KEYS = ("sourceFilters", "partitions", "partition", "sourceType", "sourcetype", "source_filter",
                       "sourceFilter", "filter")
 DESTINATION_REF_KEYS = ("destinations", "destinationIds", "destination_ids", "destination",
                         "destinationId", "outputs")
@@ -117,6 +117,18 @@ def _destination_refs(value):
     return sorted(set(refs))
 
 
+def _parameter_destinations(parameters):
+    """Destination ids from the documented binding list: [{name, type: DESTINATION, destinationId, ...}]."""
+    refs = []
+    for p in parameters if isinstance(parameters, list) else []:
+        if not isinstance(p, dict) or str(p.get("type", "DESTINATION")).upper() != "DESTINATION":
+            continue
+        ref = p.get("destinationId") or p.get("destinationName")
+        if ref not in (None, ""):
+            refs.append(str(ref))
+    return refs
+
+
 def filter_runtime(items, include):
     """Split raw objects into (kept, excluded_count, missing_runtime_count).
 
@@ -139,7 +151,7 @@ def filter_runtime(items, include):
 
 # Top-level fields left out of the change-detection hash: deployment state and
 # observation times change without the definition changing.
-DEFAULT_HASH_EXCLUDE = ("status", "state", "deploymentStatus", "deployment_status", "applied",
+DEFAULT_HASH_EXCLUDE = ("status", "state", "deploymentStatus", "deployment_status", "deployment", "applied", "publishedAt",
                         "observedAt", "observed_at", "lastObserved", "health", "healthStatus")
 
 
@@ -173,9 +185,12 @@ def normalize(object_type, raw, hash_exclude=DEFAULT_HASH_EXCLUDE):
         spl2 = _first(clean, SPL2_KEYS)
         record["pipeline_spl2"] = spl2 if isinstance(spl2, str) else _as_text(spl2)
         record["source_filter"] = _as_text(_first(clean, SOURCE_FILTER_KEYS))
-        record["destination_ids"] = _destination_refs(_first(clean, DESTINATION_REF_KEYS))
+        record["destination_ids"] = sorted(set(_destination_refs(_first(clean, DESTINATION_REF_KEYS)))
+                                           | set(_parameter_destinations(clean.get("parameters"))))
     elif object_type == "destinations":
         record["destination_type"] = _as_text(_first(clean, DESTINATION_TYPE_KEYS))
+        # The stable name other APIs may use to refer to this destination.
+        record["resource_name"] = _as_text(clean.get("resourceName"))
     elif object_type == "datasets":
         record["dataset_kind"] = _as_text(_first(clean, DATASET_KIND_KEYS))
     record["raw"] = clean

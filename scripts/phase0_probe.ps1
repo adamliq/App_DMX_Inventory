@@ -27,7 +27,7 @@
     tenant you want.
 
     Writes to tests/fixtures/live/ (git-ignored):
-      openapi.json                the stack's OpenAPI document
+      openapi.json or .yaml       the stack's OpenAPI document, as returned
       <name>.json                 raw responses; MAY CONTAIN SECRETS, don't share
       <name>.scrubbed.json        same with credential-like values redacted
       summary.json                the results, machine-readable
@@ -180,6 +180,55 @@ function ConvertFrom-JsonSafe([string]$Text) {
     try { return , (ConvertFrom-Json -InputObject $Text) } catch { return $null }
 }
 
+# The OpenAPI document may be YAML (Splunk documents Accept: application/yaml). PowerShell has no YAML
+# parser, so this line scan extracts only what the probe uses: version, title and each GET operation.
+# Mirrors openapi_doc._scan_yaml(). Returns @{ Version; Title; DocVersion; PathCount; Gets } or $null.
+function Get-YamlOpenApi([string]$Text) {
+    $keyPattern = '^( *)(?:"([^"]+)"|''([^'']+)''|([^\s:#][^:]*?)) *:(?: +(.*))?$'
+    $out = @{ Version = ''; Title = ''; DocVersion = ''; PathCount = 0; Gets = @() }
+    $section = $null; $path = $null; $current = $null; $inGet = $false
+    $pathIndent = -1; $methodIndent = -1
+    foreach ($line in ($Text -split "`r?`n")) {
+        if (-not $line.Trim() -or $line.TrimStart().StartsWith('#')) { continue }
+        $m = [regex]::Match($line, $keyPattern)
+        if (-not $m.Success) { continue }
+        $indent = $m.Groups[1].Value.Length
+        $key = "$($m.Groups[2].Value)$($m.Groups[3].Value)$($m.Groups[4].Value)"
+        $value = $m.Groups[5].Value.Trim()
+        if ($value.Length -ge 2 -and $value[0] -eq $value[$value.Length - 1] -and ($value[0] -eq '"' -or $value[0] -eq "'")) {
+            $value = $value.Substring(1, $value.Length - 2)
+        }
+        if ($indent -eq 0) {
+            $section = $key; $path = $null; $current = $null; $inGet = $false; $pathIndent = -1; $methodIndent = -1
+            if ($key -eq 'openapi' -or $key -eq 'swagger') { $out.Version = $value }
+            continue
+        }
+        if ($section -eq 'info') {
+            if ($key -eq 'title' -and -not $out.Title) { $out.Title = $value }
+            if ($key -eq 'version' -and -not $out.DocVersion) { $out.DocVersion = $value }
+        }
+        if ($section -ne 'paths') { continue }
+        if ($pathIndent -lt 0) { $pathIndent = $indent }
+        if ($indent -eq $pathIndent) {
+            $path = $key; $current = $null; $inGet = $false; $methodIndent = -1; $out.PathCount++
+        }
+        elseif ($null -ne $path -and ($methodIndent -lt 0 -or $indent -eq $methodIndent)) {
+            $methodIndent = $indent
+            $inGet = ($key -eq 'get')
+            if ($inGet) {
+                $current = [pscustomobject]@{ SpecPath = $path; Operation = ''; Summary = '' }
+                $out.Gets += $current
+            }
+        }
+        elseif ($inGet) {
+            if ($key -eq 'operationId' -and -not $current.Operation) { $current.Operation = $value }
+            if ($key -eq 'summary' -and -not $current.Summary) { $current.Summary = $value }
+        }
+    }
+    if (-not $out.PathCount) { return $null }
+    return $out
+}
+
 function Get-ErrorText($Response) {
     if ($Response.Error) { return $Response.Error }
     $j = ConvertFrom-JsonSafe $Response.Body
@@ -195,8 +244,9 @@ function Get-Items($Payload, [string]$Type) {
     if (-not $names.Count) { return $null }
     $total = $null
     foreach ($k in $TotalKeys) { if ($names -contains $k -and (Get-Prop $Payload $k) -is [ValueType]) { $total = [int](Get-Prop $Payload $k); break } }
-    if ($null -eq $total -and $names -contains 'paging') {
-        $paging = Get-Prop $Payload 'paging'
+    foreach ($pk in @('pagination', 'paging')) {
+        if ($null -ne $total -or $names -notcontains $pk) { continue }
+        $paging = Get-Prop $Payload $pk
         if (@(Get-PropNames $paging) -contains 'total') { $total = [int]$paging.total }
     }
     $order = @($Type) + @($ListKeys | Where-Object { $_ -ne $Type })
@@ -283,7 +333,7 @@ $DocumentedCapabilities = [ordered]@{
     edit_spl2_datasets                = 'destinations'
 }
 $RuntimeKeys = @('runtime', 'runtimeType', 'runtime_type', 'processorType')
-$Spl2Keys = @('spl2', 'spl', 'SPL2', 'module', 'definition', 'pipeline', 'query')
+$Spl2Keys = @('pipelineBody', 'spl2', 'spl', 'SPL2', 'module', 'definition', 'pipeline', 'query')
 
 function ConvertTo-Version([string]$Text) {
     $clean = ($Text -split '[^0-9.]')[0].Trim('.')
@@ -327,6 +377,14 @@ function Save-Scrubbed([string]$Name, $Json) {
     $cleanText = ConvertTo-Json -InputObject $scrubbed -Depth 100 -Compress
     Save-Json "$Name.scrubbed.json" $scrubbed | Out-Null
     return ([regex]::Matches($cleanText, [regex]::Escape($Redacted))).Count
+}
+
+# The contract lists operations under e.g. /servicesNS/{user}/{app}/dms/v1alpha1/data/...; only the part
+# after /data is appended to the real base ($DmxBase$DataPrefix).
+function Get-DataRelativePath([string]$Path) {
+    $rel = [regex]::Replace($Path, '^(?:/[^/]+)*?/data(?=/|$)', '')
+    if (-not $rel) { return '/' }
+    return $rel
 }
 
 function Get-NameFromPath([string]$Path) {
@@ -579,30 +637,44 @@ if (-not $SkipOpenApi) {
     Write-Step "4. OpenAPI document ($DmxBase/openapi/v1)"
     $r = Invoke-SplunkGet "$DmxBase/openapi/v1" @{}
     $spec = if ($r.Status -eq 200) { ConvertFrom-JsonSafe $r.Body } else { $null }
+    $doc = $null
     if ($null -ne $spec -and (Get-Prop $spec 'paths')) {
-        $specPath = Save-Json 'openapi.json' $r.Body -Raw
         $info = Get-Prop $spec 'info'
-        # Assign before enumerating: Get-Prop returns arrays intact, so piping it directly would pass one item.
-        $serverList = Get-Prop $spec 'servers'
-        $servers = @(@($serverList) | Where-Object { $_ } | ForEach-Object { [string](Get-Prop $_ 'url') })
+        $doc = @{ Format = 'json'; Title = [string](Get-Prop $info 'title'); DocVersion = [string](Get-Prop $info 'version'); Gets = @() }
         foreach ($p in (Get-Prop $spec 'paths').PSObject.Properties) {
             $get = Get-Prop $p.Value 'get'
             if ($null -eq $get) { continue }
+            $doc.Gets += [pscustomobject]@{ SpecPath = $p.Name; Operation = [string](Get-Prop $get 'operationId'); Summary = [string](Get-Prop $get 'summary') }
+        }
+    }
+    elseif ($r.Status -eq 200 -and $null -eq $spec) {
+        $doc = Get-YamlOpenApi $r.Body
+        if ($null -ne $doc) { $doc.Format = 'yaml' }
+    }
+    if ($null -ne $doc) {
+        $specPath = Save-Json "openapi.$($doc.Format)" $r.Body -Raw
+        $servers = @()
+        if ($doc.Format -eq 'json') {
+            # Assign before enumerating: Get-Prop returns arrays intact, so piping it directly would pass one item.
+            $serverList = Get-Prop $spec 'servers'
+            $servers = @(@($serverList) | Where-Object { $_ } | ForEach-Object { [string](Get-Prop $_ 'url') })
+        }
+        foreach ($g in $doc.Gets) {
+            $rel = Get-DataRelativePath $g.SpecPath
             $getOps += [pscustomobject]@{
-                Path = $p.Name; Operation = [string](Get-Prop $get 'operationId'); Summary = [string](Get-Prop $get 'summary')
-                Placeholders = ([regex]::Matches($p.Name, '\{[^}]+\}')).Count
+                Path = $rel; SpecPath = $g.SpecPath; Operation = $g.Operation; Summary = $g.Summary
+                Placeholders = ([regex]::Matches($rel, '\{[^}]+\}')).Count
             }
         }
-        if (@($getOps | Where-Object { $_.Path -like '/v1/*' }).Count) { $prefix = '' }
         $summary.openapi = [ordered]@{
-            title = [string](Get-Prop $info 'title'); version = [string](Get-Prop $info 'version'); servers = $servers
-            get_operations = @($getOps | ForEach-Object { [ordered]@{ path = $_.Path; operation = $_.Operation; summary = $_.Summary } })
+            format = $doc.Format; title = $doc.Title; version = $doc.DocVersion; servers = $servers
+            get_operations = @($getOps | ForEach-Object { [ordered]@{ path = $_.SpecPath; resource = $_.Path; operation = $_.Operation; summary = $_.Summary } })
         }
         Write-Ok "Saved $specPath ($(@($getOps).Count) GET operations; title '$($summary.openapi.title)', version $($summary.openapi.version))"
         if ($servers.Count) { Write-Info "servers: $($servers -join ', ')" }
         $relevantOps = @($getOps | Where-Object { "$($_.Path) $($_.Summary)" -match 'pipeline|destination|dataset|job|status' })
-        if ($relevantOps.Count) { $relevantOps | Format-Table Path, Operation, Summary -AutoSize -Wrap | Out-String | Write-Host }
-        else { Write-Warn 'No GET operation mentions pipelines, destinations, datasets, jobs or status. Inspect openapi.json.' }
+        if ($relevantOps.Count) { $relevantOps | Format-Table SpecPath, Path, Operation, Summary -AutoSize -Wrap | Out-String | Write-Host }
+        else { Write-Warn 'No GET operation mentions pipelines, destinations, datasets, jobs or status. Inspect the saved OpenAPI document.' }
     }
     else {
         $summary.openapi = [ordered]@{ http_status = $r.Status; error = $(if ($null -eq $spec -and $r.Status -eq 200) { 'not an OpenAPI document' } else { Get-ErrorText $r }) }
@@ -681,7 +753,7 @@ Write-Host "Results: $summaryPath"
 Write-Host "Samples: $OutDir"
 Write-Host '  <name>.json           raw responses - may contain secrets, do not share or commit' -ForegroundColor Yellow
 Write-Host '  <name>.scrubbed.json  credential-like values redacted - review before sharing'
-Write-Host '  openapi.json          the API contract to map the collector to'
+Write-Host '  openapi.json / .yaml  the API contract to map the collector to'
 Write-Host ''
 Write-Host 'Next: compare one known pipeline (full SPL2, source partition, destinations, status)'
 Write-Host 'with the Pipelines UI, then run "| dmxcollect dry_run=t" on the search head.'

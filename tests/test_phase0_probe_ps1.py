@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from conftest import ROOT, load_fixture
+from conftest import FIXTURES, ROOT, load_fixture
 from test_splunk_adapters import splunkd  # noqa: F401  (fixture)
 
 # DMX_TEST_PWSH=powershell runs these under Windows PowerShell 5.1 instead of pwsh 7.
@@ -50,7 +50,9 @@ def test_probe_with_openapi(splunkd, tmp_path):  # noqa: F811
     assert s["dmx_app"]["version"] == "10.2.2510"
     ops = {o["operation"] for o in s["openapi"]["get_operations"]}
     assert ops == {"listPipelines", "getPipeline", "getPipelineStatus", "listDestinations"}
-    assert s["resource_base"] == "/servicesNS/svc_dmx/dmx"  # spec paths already carry /v1/data
+    assert s["resource_base"] == "/servicesNS/svc_dmx/dmx/v1/data"  # only the part after /data is appended
+    assert {o["resource"] for o in s["openapi"]["get_operations"]} == {
+        "/pipelines", "/pipelines/{pipelineId}", "/pipelines/{pipelineId}/status", "/destinations"}
     assert (tmp_path / "openapi.json").exists()
 
     pipes = s["endpoints"]["pipelines"]
@@ -77,6 +79,38 @@ def test_probe_spec_without_prefix(splunkd, tmp_path):  # noqa: F811
     assert proc.returncode == 0, proc.stdout + proc.stderr
     s = summary_of(tmp_path)
     assert s["resource_base"] == "/servicesNS/svc_dmx/dmx/v1/data"
+    assert s["objects"]["pipelines.status"]["path"] == "/servicesNS/svc_dmx/dmx/v1/data/pipelines/p-001/status"
+
+
+def test_probe_spec_with_contract_prefix(splunkd, tmp_path):  # noqa: F811
+    """The real contract lists paths under /servicesNS/{user}/{app}/dms/v1alpha1/data."""
+    load_dmx(splunkd)
+    spec = load_fixture("openapi.json")
+    spec["paths"] = {k.replace("/v1/data", "/servicesNS/{user}/{app}/dms/v1alpha1/data"): v
+                     for k, v in spec["paths"].items()}
+    splunkd["openapi"] = spec
+    proc = probe(splunkd, tmp_path)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    s = summary_of(tmp_path)
+    assert s["resource_base"] == "/servicesNS/svc_dmx/dmx/v1/data"
+    assert s["endpoints"]["pipelines"]["ok"] and s["endpoints"]["destinations"]["ok"]
+    assert s["objects"]["pipelines.detail"]["path"] == "/servicesNS/svc_dmx/dmx/v1/data/pipelines/p-001"
+    assert s["objects"]["pipelines.status"]["path"] == "/servicesNS/svc_dmx/dmx/v1/data/pipelines/p-001/status"
+
+
+def test_probe_spec_as_yaml(splunkd, tmp_path):  # noqa: F811
+    """Splunk documents the contract as YAML; the probe scans it without a YAML parser."""
+    load_dmx(splunkd)
+    with open(os.path.join(FIXTURES, "openapi.yaml"), encoding="utf-8") as f:
+        splunkd["openapi"] = f.read()
+    proc = probe(splunkd, tmp_path)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    s = summary_of(tmp_path)
+    assert s["openapi"]["format"] == "yaml" and s["openapi"]["version"] == "v1alpha1"
+    assert {o["operation"] for o in s["openapi"]["get_operations"]} == {
+        "listPipelines", "getPipeline", "getPipelineStatus", "listDestinations"}
+    assert (tmp_path / "openapi.yaml").exists()
+    assert s["endpoints"]["pipelines"]["ok"] and s["endpoints"]["destinations"]["ok"]
     assert s["objects"]["pipelines.status"]["path"] == "/servicesNS/svc_dmx/dmx/v1/data/pipelines/p-001/status"
 
 

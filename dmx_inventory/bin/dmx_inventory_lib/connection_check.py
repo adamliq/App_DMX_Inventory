@@ -9,7 +9,8 @@ import json
 import re
 import time
 
-from .client import HINTS, extract_items
+from . import openapi_doc
+from .client import extract_items, http_error
 
 DOCUMENTED_CAPABILITIES = (
     ("edit_data_management_pipeline", "pipeline definitions"),
@@ -17,6 +18,26 @@ DOCUMENTED_CAPABILITIES = (
     ("edit_datasets", "destination datasets"),
     ("edit_spl2_datasets", "destination datasets"),
 )
+
+# Splunk's API walkthrough gives each pipeline capability as "<capability> OR admin_all_objects".
+CAPABILITY_ALTERNATIVES = {
+    "edit_data_management_pipeline": ("admin_all_objects",),
+    "edit_data_management_pipeline_job": ("admin_all_objects",),
+}
+# The contract lists operations under e.g. /servicesNS/{user}/{app}/dms/v1alpha1/data/...; only the part
+# after /data is appended to the real base (/servicesNS/<user>/dmx/v1/data).
+CONTRACT_DATA_PREFIX = re.compile(r"^(?:/[^/]+)*?/data(?=/|$)")
+EXPECTED_GETS = ("pipelines", "pipelines/{}", "pipelines/{}/status", "destinations")
+
+
+def contract_resource(path):
+    """'/servicesNS/{user}/{app}/dms/v1alpha1/data/pipelines/{id}' -> 'pipelines/{id}'."""
+    return CONTRACT_DATA_PREFIX.sub("", path, count=1).strip("/")
+
+
+def has_capability(caps, name):
+    return name in caps or any(alt in caps for alt in CAPABILITY_ALTERNATIVES.get(name, ()))
+
 
 # Documented minimum Splunk Cloud release per branch, and Data Management app.
 CLOUD_MINIMUMS = {
@@ -70,6 +91,18 @@ class Checker:
         self._get = http_get
         self._clock = clock
 
+    def get_text(self, path, params=None):
+        """Return (status, text_or_None, duration_ms, error_or_None)."""
+        start = self._clock()
+        try:
+            status, body = self._get(path, dict(params or {}))
+        except Exception as exc:
+            return None, None, self._ms(start), "request failed: %s: %s" % (type(exc).__name__, exc)
+        duration = self._ms(start)
+        if status != 200:
+            return status, None, duration, http_error(status, body)
+        return status, body.decode("utf-8", "replace") if isinstance(body, bytes) else body, duration, None
+
     def get_json(self, path, params=None):
         """Return (status, payload_or_None, duration_ms, error_or_None)."""
         start = self._clock()
@@ -79,7 +112,7 @@ class Checker:
             return None, None, self._ms(start), "request failed: %s: %s" % (type(exc).__name__, exc)
         duration = self._ms(start)
         if status != 200:
-            return status, None, duration, "HTTP %s: %s" % (status, HINTS.get(status, "unexpected HTTP status"))
+            return status, None, duration, http_error(status, body)
         try:
             text = body.decode("utf-8") if isinstance(body, bytes) else body
             return status, json.loads(text), duration, None
@@ -128,7 +161,7 @@ def check_identity(checker):
     user = content.get("username")
     roles = content.get("roles") or []
     caps = set(content.get("capabilities") or [])
-    missing = [name for name, _ in DOCUMENTED_CAPABILITIES if name not in caps]
+    missing = [name for name, _ in DOCUMENTED_CAPABILITIES if not has_capability(caps, name)]
     detail = "user=%s roles=%s" % (user, ",".join(roles) if isinstance(roles, list) else roles)
     if missing:
         needed = sorted({what for name, what in DOCUMENTED_CAPABILITIES if name in missing})
@@ -137,6 +170,8 @@ def check_identity(checker):
         result = WARN
     else:
         detail += "; has all documented capabilities"
+        if any(name not in caps for name, _ in DOCUMENTED_CAPABILITIES):
+            detail += " (pipeline ones through admin_all_objects)"
         result = PASS
     if not user:
         return _row("identity", path, FAIL, "current-context returned no username", status, ms), None
@@ -167,30 +202,45 @@ def check_dmx_app(checker, app):
 
 
 def check_openapi(checker, path):
-    status, payload, ms, error = checker.get_json(path)
+    status, text, ms, error = checker.get_text(path)
     if error:
         return [_row("openapi", path, FAIL, error, status, ms)]
-    if not isinstance(payload, dict) or not isinstance(payload.get("paths"), dict):
-        return [_row("openapi", path, FAIL, "response has no OpenAPI 'paths'", status, ms)]
+    payload, fmt = openapi_doc.parse(text)
+    if payload is None:
+        return [_row("openapi", path, FAIL, "response (%s) has no OpenAPI 'paths'" % fmt, status, ms)]
     info = payload.get("info") or {}
     ops = get_operations(payload)
     relevant = [op for op in ops if RELEVANT_OPERATION.search("%s %s" % (op[0], op[2]))]
     rows = [_row("openapi", path, PASS,
-                 "OpenAPI %s, %s %s: %d paths, %d GET operations (%d for pipelines, destinations, jobs or status)"
-                 % (payload.get("openapi") or payload.get("swagger") or "?", info.get("title") or "untitled",
+                 "OpenAPI %s (%s), %s %s: %d paths, %d GET operations (%d for pipelines, destinations, jobs or status)"
+                 % (payload.get("openapi") or payload.get("swagger") or "?", fmt, info.get("title") or "untitled",
                     info.get("version") or "", len(payload["paths"]), len(ops), len(relevant)),
                  status, ms)]
     for op_path, op_id, summary in relevant[:MAX_LISTED_OPERATIONS]:
-        rows.append(_row("openapi_get", op_path, INFO, " - ".join(x for x in (op_id, summary) if x)))
+        rows.append(_row("openapi_get", op_path, INFO, " - ".join(
+            x for x in (op_id, summary, "call as [api] base_path + /%s" % contract_resource(op_path)) if x)))
     if len(relevant) > MAX_LISTED_OPERATIONS:
         rows.append(_row("openapi_get", "...", INFO, "%d more; download the document"
                          % (len(relevant) - MAX_LISTED_OPERATIONS)))
+    listed = {re.sub(r"\{[^}]*\}", "{}", contract_resource(op[0])) for op in ops}
+    have = [x for x in EXPECTED_GETS if x in listed]
+    lack = [x for x in EXPECTED_GETS if x not in listed]
+    rows.append(_row("openapi_coverage", path, INFO,
+                     "GET operations this app uses, in the contract: %s; not in the contract: %s"
+                     % (", ".join(have) or "none", ", ".join(lack) or "none")))
     return rows
 
 
-def check_resource(checker, config, object_type, path):
-    params = {"output_mode": "json", config.get("api", "offset_param"): 0, config.get("api", "count_param"): 1}
+def check_resource(checker, config, object_type, path, found=None):
+    """One GET of one object from a list endpoint. ``found`` (a list) receives the first object."""
+    paging = {"output_mode": "json", config.get("api", "offset_param"): 0, config.get("api", "count_param"): 1}
+    extra = config.extra_query(object_type)
+    params = dict(extra, **paging)
     status, payload, ms, error = checker.get_json(path, params)
+    dropped = False
+    if status == 400 and extra:  # same fallback as the collector
+        status, payload, ms, error = checker.get_json(path, paging)
+        dropped = True
     check = "list_" + object_type
     if error:
         return _row(check, path, FAIL, error, status, ms)
@@ -203,7 +253,39 @@ def check_resource(checker, config, object_type, path):
     detail += "; first page had %d object(s)" % len(items)
     if items and isinstance(items[0], dict):
         detail += "; fields: %s" % ", ".join(sorted(items[0])[:15])
+        if found is not None:
+            found.append(items[0])
+    if extra:
+        query = "&".join("%s=%s" % kv for kv in sorted(extra.items()))
+        detail += ("; the API rejected ?%s (HTTP 400), so it was left out" % query if dropped
+                   else "; with ?%s" % query)
     return _row(check, path, PASS, detail, status, ms)
+
+
+def check_pipeline_item(checker, config, kind, item, user):
+    """Detail or status operation for one pipeline. A failure is a warning: both are optional."""
+    from .enrich import ID_KEYS, _status_value
+    from .normalize import SPL2_KEYS, _first
+
+    check = "%s_pipeline" % kind
+    object_id = _first(item, ID_KEYS)
+    if object_id is None:
+        return _row(check, "", SKIP, "the first pipeline has no recognisable ID field")
+    path = config.item_path("pipelines", kind, object_id, user)
+    if path is None:
+        return _row(check, "", SKIP, "[api] pipelines_%s_path is empty" % kind)
+    status, payload, ms, error = checker.get_json(path, {"output_mode": "json"})
+    if error:
+        return _row(check, path, WARN, "%s; the collector will %s" % (
+            error, "use the list data" if kind == "detail" else "record status as unknown"), status, ms)
+    if kind == "status":
+        return _row(check, path, PASS, "deployment status: %s" % _status_value(payload), status, ms)
+    has_spl2 = isinstance(payload, dict) and _first(payload, SPL2_KEYS) is not None
+    list_has = _first(item, SPL2_KEYS) is not None
+    detail = "SPL2 in detail: %s; SPL2 in list: %s" % ("yes" if has_spl2 else "no", "yes" if list_has else "no")
+    if isinstance(payload, dict):
+        detail += "; fields: %s" % ", ".join(sorted(payload)[:15])
+    return _row(check, path, PASS if has_spl2 or list_has else WARN, detail, status, ms)
 
 
 def run_checks(http_get, config, auth_mode, types, include_openapi=True, clock=time.monotonic):
@@ -235,7 +317,11 @@ def run_checks(http_get, config, auth_mode, types, include_openapi=True, clock=t
         if name == "openapi":
             rows.extend(check_openapi(checker, path))
         else:
-            rows.append(check_resource(checker, config, name, path))
+            found = []
+            rows.append(check_resource(checker, config, name, path, found))
+            if name == "pipelines" and found:
+                for kind in ("detail", "status"):
+                    rows.append(check_pipeline_item(checker, config, kind, found[0], user))
 
     counts = {}
     for row in rows:
@@ -336,18 +422,15 @@ def run_method_checks(clients, config, types, clock=time.monotonic):
 
 
 def fetch_openapi(http_get, path):
-    """Return (status, text, error) for the OpenAPI document, validated as JSON with paths."""
+    """Return (status, text, error) for the OpenAPI document (JSON or YAML), checked to have paths."""
     try:
         status, body = http_get(path, {})
     except Exception as exc:
         return None, None, "request failed: %s: %s" % (type(exc).__name__, exc)
     if status != 200:
-        return status, None, "HTTP %s from %s: %s" % (status, path, HINTS.get(status, "unexpected HTTP status"))
+        return status, None, http_error(status, body, path)
     text = body.decode("utf-8") if isinstance(body, bytes) else body
-    try:
-        spec = json.loads(text)
-    except ValueError as exc:
-        return status, None, "%s didn't return JSON: %s" % (path, exc)
-    if not isinstance(spec, dict) or not isinstance(spec.get("paths"), dict):
-        return status, None, "%s returned JSON without OpenAPI 'paths'" % path
+    spec, fmt = openapi_doc.parse(text)
+    if spec is None:
+        return status, None, "%s returned %s without OpenAPI 'paths'" % (path, fmt.upper())
     return status, text, None

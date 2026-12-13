@@ -28,6 +28,8 @@ def routes(**overrides):
         OPENAPI: load_fixture("openapi.json"),
         BASE + "pipelines": load_fixture("pipelines.json"),
         BASE + "destinations": load_fixture("destinations.json"),
+        BASE + "pipelines/p-001": {"id": "p-001", "spl2": "$pipeline = | from $source | into $destination;"},
+        BASE + "pipelines/p-001/status": {"status": "APPLIED"},
     }
     r.update(overrides)
     return {k: v for k, v in r.items() if v is not None}
@@ -188,3 +190,109 @@ def test_methods_fixed_path_config_has_one_context():
     api = FakeApi(dict(_ctx("admin"), **{"/x/openapi": load_fixture("openapi.json")}))
     _, m, rec = methods([("current_user", api)], types=(), config=config)
     assert len(m) == 1 and m[0]["result"] == "pass" and "session + configured" in m[0]["detail"]
+
+
+def test_detail_and_status_checks():
+    api = FakeApi(routes())
+    _, by = run(api)
+    assert by["detail_pipeline"]["result"] == "pass" and "SPL2 in detail: yes" in by["detail_pipeline"]["detail"]
+    assert by["status_pipeline"]["detail"] == "deployment status: APPLIED"
+    # Destinations are listed for the INGEST runtime.
+    dest = [p for path, p in api.calls if path == BASE + "destinations"][0]
+    assert dest["runtime"] == "INGEST" and "with ?runtime=INGEST" in by["list_destinations"]["detail"]
+    # Missing detail/status operations are warnings, not failures.
+    _, by = run(FakeApi(routes(**{BASE + "pipelines/p-001": None, BASE + "pipelines/p-001/status": None})))
+    assert by["detail_pipeline"]["result"] == "warn" and "use the list data" in by["detail_pipeline"]["detail"]
+    assert by["status_pipeline"]["result"] == "warn" and by["summary"]["result"] == "warn"
+
+
+def test_runtime_parameter_rejected_falls_back():
+    def picky(params):
+        return (400, {"messages": []}) if "runtime" in params else load_fixture("destinations.json")
+    _, by = run(FakeApi(routes(**{BASE + "destinations": picky})))
+    assert by["list_destinations"]["result"] == "pass"
+    assert "rejected ?runtime=INGEST" in by["list_destinations"]["detail"]
+
+
+def test_workspace_not_initialised_hint():
+    _, by = run(FakeApi(routes(**{BASE + "pipelines": (412, {})})))
+    assert "workspace isn't initialised" in by["list_pipelines"]["detail"]
+
+
+def test_contract_paths_map_to_the_part_after_data():
+    f = cc.contract_resource
+    assert f("/servicesNS/{user}/{app}/dms/v1alpha1/data/pipelines/{id}/apply") == "pipelines/{id}/apply"
+    assert f("/v1/data/pipelines") == "pipelines"
+    assert f("/pipelines/{id}/status") == "pipelines/{id}/status"
+
+
+def test_admin_all_objects_satisfies_pipeline_capabilities():
+    caps = {"admin_all_objects", "edit_datasets", "edit_spl2_datasets"}
+    assert cc.has_capability(caps, "edit_data_management_pipeline")
+    assert cc.has_capability(caps, "edit_data_management_pipeline_job")
+    assert not cc.has_capability({"admin_all_objects"}, "edit_datasets")
+
+
+def test_error_includes_the_api_message():
+    from dmx_inventory_lib.client import api_message, http_error
+    body = b'{"code":"precondition-failed","message":"Open https://stack.example/en-US/app/dmx/pipelines first"}'
+    text = http_error(412, body, "/x")
+    assert "precondition failed" in text and "API said: Open https://stack.example/en-US/app/dmx/pipelines" in text
+    assert api_message(b'{"messages":[{"type":"ERROR","text":"Not Found"}]}') == "Not Found"
+    assert api_message(b"<html>") == "" and api_message(b"[]") == ""
+
+
+def test_article_shaped_pipeline_normalizes():
+    from dmx_inventory_lib.normalize import normalize
+    raw = {"id": "abc", "name": "mask-cc", "description": "d", "runtime": "INGEST",
+           "pipelineBody": "$pipeline = | from $source | into $destination;",
+           "sourceFilters": [{"key": "sourcetype", "operator": "EQUAL", "values": ["cisco:asa"]}]}
+    rec = normalize("pipelines", raw)
+    assert rec["pipeline_spl2"] == raw["pipelineBody"] and rec["runtime"] == "INGEST"
+    assert "cisco:asa" in rec["source_filter"] and "EQUAL" in rec["source_filter"]
+
+
+DOCUMENTED_PIPELINE = {
+    "id": "8997ab96-1b58-45d0-bcd9-70c2d7ad98a4", "name": "my-pipeline", "description": "string",
+    "runtime": "INGEST", "pipelineBody": "$pipeline = | from $source | into $destination;",
+    "sourceFilters": [{"key": "sourcetype", "operator": "IN", "values": ["string"]}],
+    "parameters": [{"name": "destination", "type": "DESTINATION", "destinationId": "dest-1",
+                    "destinationName": "string"}, {"name": "other", "type": "SOMETHING", "destinationId": "x"}],
+    "createdAt": "2026-01-15T08:00:00Z", "updatedAt": "2026-01-15T08:00:00Z",
+    "publishedAt": "2026-01-15T08:00:00Z", "createdBy": "johndoe", "updatedBy": "janedoe"}
+
+
+def test_documented_list_response():
+    from dmx_inventory_lib.client import extract_items
+    from dmx_inventory_lib.normalize import normalize
+    items, total = extract_items({"items": [DOCUMENTED_PIPELINE],
+                                  "pagination": {"total": 41, "perPage": 30, "offset": 0}}, "pipelines")
+    assert total == 41 and len(items) == 1
+    rec = normalize("pipelines", items[0])
+    assert rec["destination_ids"] == ["dest-1"] and rec["modified_by"] == "janedoe"
+    assert rec["modified_time"] == "2026-01-15T08:00:00Z" and rec["pipeline_spl2"].startswith("$pipeline")
+    republished = dict(DOCUMENTED_PIPELINE, publishedAt="2026-02-01T00:00:00Z")
+    assert normalize("pipelines", republished)["content_hash"] == normalize("pipelines", DOCUMENTED_PIPELINE)["content_hash"]
+
+
+def test_server_page_cap_below_page_size_still_pages():
+    """perPage (30) can be smaller than the count asked for; pagination.total keeps the loop going."""
+    from dmx_inventory_lib.client import DmxClient
+    everything = [{"id": "p-%d" % i} for i in range(70)]
+
+    def get(path, params):
+        page = everything[params["offset"]:params["offset"] + 30]
+        return 200, json.dumps({"items": page, "pagination": {"total": 70, "perPage": 30,
+                                                              "offset": params["offset"]}}).encode()
+    result = DmxClient(get, Config(), "u").fetch("pipelines")
+    assert result.ok and len(result.items) == 70 and result.pages == 3
+
+
+def test_documented_destination():
+    from dmx_inventory_lib.normalize import normalize
+    raw = {"id": "dest-1", "name": "main index", "resourceName": "main_index", "namespace": "ns",
+           "kind": "INDEXER", "description": "d", "createdAt": "2026-01-15T08:00:00Z",
+           "updatedAt": "2026-01-16T08:00:00Z", "createdBy": "johndoe", "updatedBy": "janedoe"}
+    rec = normalize("destinations", raw)
+    assert rec["object_id"] == "dest-1" and rec["destination_type"] == "INDEXER"
+    assert rec["resource_name"] == "main_index" and rec["modified_by"] == "janedoe"

@@ -114,6 +114,7 @@ class FakeSplunkd(BaseHTTPRequestHandler):
         if path == "/services/collector/raw":
             if self.headers.get("Authorization") != "Splunk HECTOKEN":
                 return self._send(403, b'{"text":"Invalid token","code":4}')
+            st.setdefault("hec_channels", []).append(self.headers.get("X-Splunk-Request-Channel"))
             st.setdefault("hec", []).append((query, self._body().decode()))
             return self._send(200, b'{"text":"Success","code":0}')
         if path == "/services/receivers/simple":
@@ -122,6 +123,8 @@ class FakeSplunkd(BaseHTTPRequestHandler):
         if path == "/servicesNS/svc_dmx/dmx/openapi/v1":
             if st.get("openapi") is None:
                 return self._send(404, b'{"messages":[{"type":"ERROR","text":"Not Found"}]}')
+            if isinstance(st["openapi"], str):  # YAML, sent verbatim
+                return self._send(200, st["openapi"].encode(), "application/yaml")
             return self._send(200, json.dumps(st["openapi"]).encode())
         if path == "/services/apps/local/dmx":
             return self._send(200, json.dumps({"entry": [{"name": "dmx", "content": {
