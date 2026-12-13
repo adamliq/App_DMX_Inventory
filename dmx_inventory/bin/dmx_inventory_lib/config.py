@@ -53,6 +53,7 @@ DEFAULTS = {
         # With auth=auto and no stored token, use the current user's session.
         "allow_session_key_fallback": "true",
         "lock_ttl_seconds": "600",
+        "jwt_ttl_minutes": "15",
         "max_batch_bytes": "1000000",
         # Object types collected by default. The documentation lists pipelines
         # and destinations; a separate datasets resource is not documented.

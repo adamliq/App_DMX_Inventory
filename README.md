@@ -94,9 +94,9 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
 2. **Create the role** `dmx_inventory_user` (inherits `user`, search access to
    `dmx_inventory`) for people who should see the dashboards.
 3. **Upload the app.** The ready-built package is
-   [`releases/dmx_inventory-0.11.4.spl`](releases/dmx_inventory-0.11.4.spl):
+   [`releases/dmx_inventory-0.12.1.spl`](releases/dmx_inventory-0.12.1.spl):
    ```bash
-   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.11.4.spl
+   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.12.1.spl
    ```
    or *Apps > Manage Apps > Upload app*. Upload runs Splunk's vetting.
 4. **Optional: store a service-account token.** There's no compulsory setup:
@@ -118,6 +118,11 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
    Connection test page, or `[collector] auth` in `dmx_inventory.conf`:
    - `auto` (default): the stored token if there is one, otherwise your user;
    - `current_user`: always your user, and the stored token isn't read;
+   - `jwt`: the app creates a short-lived Splunk authentication token (a JWT)
+     for your user, calls the API with it as a bearer token, and deletes it
+     when the run ends. Nothing is stored. Needs token authentication enabled
+     and `edit_tokens_own`. The token lives at most `[collector]
+     jwt_ttl_minutes` (15) if the delete fails;
    - `token`: the stored token only.
 
    A scheduled search runs as its owner. To schedule collection as your user
@@ -201,6 +206,19 @@ https://<stack>.splunkcloud.com/en-US/splunkd/__raw/servicesNS/<username>/dmx_in
 These go to Splunk Web (port 443), not the management port, so they work
 from any browser signed in to the stack, without the ACS `search-api` allow
 list. The page fills in the stack, locale and username.
+
+**Alternate path: direct console.** Enter your tenant name on the page to get
+a button to the Data Management console:
+
+```
+https://px.scs.splunk.com/<your-tenant-name>
+```
+
+It opens in your browser through single sign-on. Use it to compare what the
+console shows with what the checks return, or to initialise the pipelines
+workspace after an HTTP 412. It's a browser path only: the app can't collect
+through it, because the console's own API needs a Splunk Cloud Services token
+that only Splunk's `dmx` app can obtain.
 
 **Alternate path on port 8089.** Enter the stack host on the page to get the
 same links straight to splunkd:
@@ -316,6 +334,7 @@ it found. Add the shape in `bin/dmx_inventory_lib/client.py`, and add a real
 | `\| dmxcollect types="pipelines"` | Limit to some of `pipelines,destinations` (`datasets` if configured) |
 | `\| dmxcheck` | Connection test; one row per check, writes nothing |
 | `\| dmxcollect auth=current_user` / `\| dmxcheck auth=current_user` | Run as yourself, ignoring any stored token |
+| `\| dmxcollect auth=jwt` / `\| dmxcheck auth=jwt` | Create a short-lived token for yourself, use it as the bearer, delete it |
 | `<search> \| dmxingest object_type=pipelines` | Collect from the rows of any search (`dry_run=t`, `allow_empty=t`) |
 | `\| dmxcheck methods=t` | Also try every method (token and session, each user context) and recommend settings |
 | `\| dmxcheck types="pipelines" openapi=f` | Test only some list endpoints, skip the OpenAPI document |
@@ -330,7 +349,7 @@ pip install -r requirements-dev.txt
 pytest -q tests                        # no Splunk needed; probe tests need pwsh
 python3 tools/build_dashboards.py      # regenerate Dashboard Studio views
 python3 tools/package.py              # rebuild releases/dmx_inventory-<version>.spl
-splunk-appinspect inspect releases/dmx_inventory-0.11.4.spl --mode precert --included-tags cloud
+splunk-appinspect inspect releases/dmx_inventory-0.12.1.spl --mode precert --included-tags cloud
 ```
 
 Tests cover parsing, secret scrubbing, diffing, the lock, the chunked

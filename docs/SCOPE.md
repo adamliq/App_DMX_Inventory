@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.11.4 built (field names, paging and contract paths from Splunk's API walkthrough), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
+| **Status** | v0.12.1 built (generated-token option; field names, paging and contract paths from Splunk's API walkthrough), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
 | **Date** | 2026-11-09 |
 | **Source** | *Splunk Cloud Ingest Processor (DMX): Inventory & App Integration Handover*; *Splunk Cloud Ingest Processor pipeline inventory* (engineering handover, 4 Dec 2026) |
 | **Target platform** | Splunk Cloud Platform, **Victoria experience**, with **Ingest Processor** enabled, **clustered search heads** (all confirmed) |
@@ -713,8 +713,53 @@ plus `IS_NULL` / `IS_NOT_NULL`.
 |---|---|
 | Destination bindings | `fetch_detail = auto` now also reads the single pipeline when a list entry has a `DESTINATION` binding without `destinationId`. Without this, `destination_ids` held the destination's name instead of its id. Pipelines with no bindings (the article says INGEST pipelines have none) cost no extra request |
 
-**Still open.** Nothing from the reference pages. Whether a pipeline's `destinationId` is the
-destination's `id` or its `resourceName` is not stated; the join accepts
-either. `createdBy`, `createdAt` and `publishedAt` are kept in the raw
+**Still open.** Nothing from the reference pages. `createdBy`, `createdAt` and `publishedAt` are kept in the raw
 event but have no lookup column.
+
+### v0.12.0: generated token (JWT) option
+
+**Request.** An option that generates a JWT and uses it.
+
+**Which JWT.** The API's reference says the caller sends a splunkd
+authentication token or session key, and Splunk's `dmx` app exchanges it
+for a short-lived Splunk Cloud Services JWT itself; "no SCS token is
+supplied by the caller". That JWT can't be generated or supplied from
+outside. A Splunk authentication token is itself a JWT and is the
+documented credential, so that is what this option generates.
+
+**What it does.** `auth = jwt` (the commands' `auth=jwt`, the endpoint's
+`?auth=jwt`, *Run as: Generated token (JWT) for my user* on the Connection
+test page):
+
+1. `POST /services/authorization/tokens` with the caller's session, for the
+   caller's own username, audience `dmx_inventory`, expiry
+   `+<jwt_ttl_minutes>m` (default 15).
+2. Calls the API on loopback with `Authorization: Bearer <that token>`.
+3. `DELETE /services/authorization/tokens/<user>?id=<id>` when the run
+   ends, whether it succeeded or not. If the delete fails the token expires
+   on its own.
+
+The token is held in memory only: never logged, stored, or returned.
+`auth_mode` in `dmx:collector` is `generated_jwt`. It isn't part of the
+automatic method selection, because creating a token is a write to splunkd
+that should only happen when asked for.
+
+**Requirements.** Token authentication enabled on the stack, and
+`edit_tokens_own` for the user (a scheduled search runs as its owner).
+
+**Not verified on a stack.** The request parameters follow Splunk's
+*Create authentication tokens* documentation; the fake splunkd in the tests
+only mirrors them.
+
+### v0.12.1: direct console link
+
+The Connection test page has a new panel, *Alternate path: direct console*.
+Enter the tenant name and it shows a button to
+`https://px.scs.splunk.com/<tenant>`, the Data Management console.
+
+This is a browser link, not a collection method. The console is a web
+application signed in through single sign-on; its API takes a Splunk Cloud
+Services token, which the API reference says the `dmx` app obtains itself
+("no SCS token is supplied by the caller"). No documented way exists for
+this app to call it, so collection stays on `servicesNS/<user>/dmx`.
 

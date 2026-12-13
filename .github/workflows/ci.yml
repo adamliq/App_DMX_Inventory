@@ -62,3 +62,62 @@ jobs:
         with:
           name: appinspect-report
           path: appinspect-report.json
+
+  defender-scan:
+    # Scans the release package, its extracted contents and the helper scripts
+    # with Microsoft Defender Antivirus. A self-test with the EICAR test string
+    # first proves the scanner is detecting on this runner.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Microsoft Defender scan
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $mp = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
+          if (-not (Test-Path $mp)) { throw "MpCmdRun.exe not found at $mp" }
+          try { Start-Service WinDefend -ErrorAction Stop } catch { Write-Host "WinDefend: $($_.Exception.Message)" }
+          & $mp -SignatureUpdate | Out-Host
+          Write-Host "Signature update exit code: $LASTEXITCODE"
+          try {
+            Get-MpComputerStatus | Format-List AMProductVersion, AMEngineVersion, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, AntivirusEnabled, RealTimeProtectionEnabled | Out-Host
+          } catch { Write-Host "Get-MpComputerStatus: $($_.Exception.Message)" }
+
+          function Invoke-Scan([string]$Path) {
+            & $mp -Scan -ScanType 3 -File $Path -DisableRemediation | Out-Host
+            return $LASTEXITCODE
+          }
+
+          # Self-test: the scanner must flag the EICAR test string (exit code 2).
+          $selfDir = Join-Path $env:RUNNER_TEMP 'defender-selftest'
+          New-Item -ItemType Directory -Force $selfDir | Out-Null
+          $eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+          $selfFile = Join-Path $selfDir 'selftest.com'
+          try { [IO.File]::WriteAllText($selfFile, $eicar) } catch { Write-Host "Self-test file blocked on write: $($_.Exception.Message)" }
+          if (Test-Path $selfFile) {
+            $code = Invoke-Scan $selfFile
+            if ($code -ne 2) { throw "Self-test failed: Defender returned $code for the EICAR test file (expected 2)" }
+            Write-Host 'Self-test passed: Defender flagged the EICAR test file.'
+          } else {
+            Write-Host 'Self-test passed: real-time protection removed the EICAR test file.'
+          }
+          Remove-Item -Recurse -Force $selfDir -ErrorAction SilentlyContinue
+
+          $pkg = Get-ChildItem releases -Filter 'dmx_inventory-*.spl' | Select-Object -First 1
+          if (-not $pkg) { throw 'No release package in releases/' }
+          $extract = Join-Path $env:RUNNER_TEMP 'spl'
+          New-Item -ItemType Directory -Force $extract | Out-Null
+          tar -xzf $pkg.FullName -C $extract
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract the package' }
+          Write-Host "Package: $($pkg.Name)  SHA256: $((Get-FileHash $pkg.FullName -Algorithm SHA256).Hash)"
+          Write-Host "Files in package: $(@(Get-ChildItem $extract -Recurse -File).Count)"
+
+          $failed = $false
+          foreach ($target in @($pkg.FullName, $extract, (Resolve-Path scripts).Path, (Resolve-Path tools).Path)) {
+            Write-Host "--- Scanning $target"
+            $code = Invoke-Scan $target
+            Write-Host "Exit code: $code"
+            if ($code -ne 0) { $failed = $true }
+          }
+          if ($failed) { throw 'Microsoft Defender reported a threat or a scan error' }
+          Write-Host 'Microsoft Defender: no threats found.'

@@ -49,7 +49,7 @@ credential_realm = <string>
 * storage/passwords realm of the service-account token. Default: dmx_inventory
 credential_name = <string>
 * storage/passwords username of the service-account token. Default: dmx_service_account
-auth = auto | token | current_user
+auth = auto | token | current_user | jwt
 * Credentials for DMX calls, unless the command's auth= option or the
   endpoint's ?auth= parameter says otherwise.
 * auto: the stored service-account token if there is one, otherwise the
@@ -57,6 +57,10 @@ auth = auto | token | current_user
 * token: the stored service-account token only.
 * current_user: the session of whoever runs the search or opens the page.
   The stored token isn't read. A scheduled search runs as its owner.
+* jwt: the app creates a short-lived Splunk authentication token (a JWT) for
+  the current user, calls the API with it as a bearer token, and deletes it
+  when the run ends. Needs token authentication enabled and edit_tokens_own.
+  Nothing is stored.
 * Default: auto
 method = auto | configured
 * auto: before each run dmxcollect finds a working method with one small
@@ -71,6 +75,9 @@ allow_session_key_fallback = <boolean>
 * Default: true
 lock_ttl_seconds = <positive integer>
 * How long a run lock is honoured before it is treated as abandoned. Default: 600
+jwt_ttl_minutes = <positive integer>
+* Lifetime of the token created for auth = jwt, in case the run ends without
+  deleting it. Must outlast one run. Default: 15
 max_batch_bytes = <positive integer>
 * Maximum size of one receivers/simple POST. Default: 1000000
 fetch_detail = auto | always | never

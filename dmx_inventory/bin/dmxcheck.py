@@ -8,6 +8,7 @@ Usage:
     | dmxcheck types="pipelines"        limit the list endpoints checked
     | dmxcheck openapi=f                skip the OpenAPI document
     | dmxcheck auth=current_user        test as yourself, not the stored token
+    | dmxcheck auth=jwt                 test with a short-lived token created for yourself
     | dmxcheck methods=t                also try every method (token and session,
                                         each user context) and recommend one
 """
@@ -25,6 +26,7 @@ from splunklib.searchcommands import (  # noqa: E402
 
 from dmx_inventory_lib import collector  # noqa: E402
 from dmx_inventory_lib import connection_check  # noqa: E402
+from dmx_inventory_lib.auth import release as release_auth  # noqa: E402
 from dmx_inventory_lib.auth import MODES, AuthError, dmx_connection  # noqa: E402
 from dmx_inventory_lib.config import load_config  # noqa: E402
 from dmx_inventory_lib import splunk_adapters as sa  # noqa: E402
@@ -39,12 +41,13 @@ class DmxCheckCommand(GeneratingCommand):
     openapi = Option(require=False, default=True, validate=validators.Boolean(),
                      doc="Also fetch and summarise the OpenAPI document.")
     auth = Option(require=False, default=None, validate=validators.Set(*MODES),
-                  doc="auto, token or current_user (default: [collector] auth).")
+                  doc="auto, token, current_user or jwt (default: [collector] auth).")
     methods = Option(require=False, default=False, validate=validators.Boolean(),
                      doc="Also try every method: stored token and your session, each user context.")
 
     def generate(self):
         info = self.metadata.searchinfo
+        dmx = None
         try:
             local = sa.connect(info.splunkd_uri, session_key=info.session_key)
             config = load_config(local)
@@ -70,6 +73,8 @@ class DmxCheckCommand(GeneratingCommand):
             self.logger.error("dmxcheck failed: %s", traceback.format_exc())
             yield self._out({"step": 0, "check": "dmxcheck", "result": "fail",
                              "detail": "%s: %s" % (type(exc).__name__, exc)})
+        finally:
+            release_auth(dmx)  # deletes the token created for auth=jwt
 
     @staticmethod
     def _clients(local, config, splunkd_uri):
