@@ -36,7 +36,7 @@ def is_secret_key(key):
 
 ID_KEYS = ("id", "_key", "uuid", "pipelineId", "destinationId", "datasetId", "name")
 NAME_KEYS = ("name", "displayName", "label", "title", "id")
-STATUS_KEYS = ("status", "state", "deploymentStatus", "deployment_status")
+STATUS_KEYS = ("deployment_status", "status", "state", "deploymentStatus")
 MODIFIED_TIME_KEYS = ("modified", "updated", "updatedAt", "updated_at", "lastModified",
                       "last_modified", "modifiedAt", "modified_at", "lastUpdated")
 MODIFIED_BY_KEYS = ("modifiedBy", "modified_by", "updatedBy", "updated_by", "lastModifiedBy")
@@ -139,7 +139,7 @@ def filter_runtime(items, include):
 
 # Top-level fields left out of the change-detection hash: deployment state and
 # observation times change without the definition changing.
-DEFAULT_HASH_EXCLUDE = ("status", "state", "deploymentStatus", "deployment_status", "applied",
+DEFAULT_HASH_EXCLUDE = ("status", "state", "deploymentStatus", "deployment_status", "deployment", "applied",
                         "observedAt", "observed_at", "lastObserved", "health", "healthStatus")
 
 

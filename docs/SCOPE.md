@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.9.0 built (collection methods on the test screen), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
+| **Status** | v0.10.0 built (pipeline detail and deployment status), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
 | **Date** | 2026-11-09 |
 | **Source** | *Splunk Cloud Ingest Processor (DMX): Inventory & App Integration Handover*; *Splunk Cloud Ingest Processor pipeline inventory* (engineering handover, 4 Dec 2026) |
 | **Target platform** | Splunk Cloud Platform, **Victoria experience**, with **Ingest Processor** enabled, **clustered search heads** (all confirmed) |
@@ -556,4 +556,48 @@ user context in the `dmx_api_data` macro.
   used and any error. All use `dry_run=t`, so the page never writes.
 - Commands for the two outside-Splunk methods.
 - Dry-run rows now carry `method` and `auth_mode`.
+
+### v0.10.0: review against the Splunk Community API walkthrough
+
+**Source.** *Manage Ingest Processor pipelines end to end with APIs*
+(Splunk Community Blog, ba-p/764440) and its Edge Processor companion
+(ba-p/764436). The pages refuse automated access (HTTP 403), so this is
+based on search-engine summaries of them, not the full text. Request and
+response bodies were not visible. Re-check against the page or the stack's
+OpenAPI document.
+
+**What the summaries show.**
+
+- `$DM_API` is `servicesNS/{user}/dmx/v1/data` (confirms the base path).
+- `$DM_API/pipelines/$PIPELINE_ID` (one pipeline),
+  `$DM_API/pipelines/$PIPELINE_ID/status`, `.../apply`.
+- `$DM_API/destinations?runtime=EDGE`: destinations take a `runtime`
+  query parameter.
+- Pipelines carry `runtime: "INGEST"`; the API rejects `processorIds` for
+  INGEST pipelines with 400.
+- Status values `APPLYING`, `APPLIED` and `UNKNOWN`; `APPLYING` and
+  `UNKNOWN` can be temporary; applying took a few seconds to about 40.
+- 403 when a capability is missing; 412 when the tenant's pipelines
+  workspace was never initialised.
+
+**Fixed or added.**
+
+| Change | Detail |
+|---|---|
+| Deployment status | `GET pipelines/{id}/status` per pipeline into `deployment_status` (the record's `status`). A failed lookup is `unknown` and never fails the run; if the operation doesn't exist (404/405 on the first pipeline) it stops asking. Not part of the change hash |
+| Full definition | `GET pipelines/{id}` when the list entry has no SPL2 (`fetch_detail = auto`), merged over the list entry. If only some pipelines return it the run fails for pipelines and the baseline is kept (otherwise missing SPL2 would look like a modification); if none do, list data is used |
+| Destinations | Listed with `?runtime=INGEST` (`[api] destinations_query`). HTTP 400 with extra parameters triggers one retry without them |
+| Error hints | 412: initialise the pipelines workspace in the UI; 400: a rejected parameter |
+| Connection test | New rows `detail_pipeline` (is SPL2 in the detail or the list?) and `status_pipeline` (the status value); the destinations row says whether `?runtime=INGEST` was accepted |
+| Settings | `[api] pipelines_query`, `destinations_query`, `datasets_query`, `pipelines_detail_path`, `pipelines_status_path`; `[collector] fetch_detail`, `fetch_status`, `max_enrich_requests`; `deployment` added to `hash_exclude_fields` |
+
+This closes items 1 and 3 of "Not done yet" in the handover section above,
+except the separate 5-minute status schedule: status is collected with each
+run. `| dmxingest` doesn't do the per-pipeline requests, because it has no
+API client; the remote script does.
+
+**Still open.** Field names in the detail and status responses (the code
+accepts `status`, `deploymentStatus`, `deployment_status`, `state`, and
+several SPL2 names), whether pipelines accept `?runtime=INGEST` (left off
+by default, filtered locally), pagination, and destination bindings.
 

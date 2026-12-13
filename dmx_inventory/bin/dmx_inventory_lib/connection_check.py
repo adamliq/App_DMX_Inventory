@@ -188,9 +188,16 @@ def check_openapi(checker, path):
     return rows
 
 
-def check_resource(checker, config, object_type, path):
-    params = {"output_mode": "json", config.get("api", "offset_param"): 0, config.get("api", "count_param"): 1}
+def check_resource(checker, config, object_type, path, found=None):
+    """One GET of one object from a list endpoint. ``found`` (a list) receives the first object."""
+    paging = {"output_mode": "json", config.get("api", "offset_param"): 0, config.get("api", "count_param"): 1}
+    extra = config.extra_query(object_type)
+    params = dict(extra, **paging)
     status, payload, ms, error = checker.get_json(path, params)
+    dropped = False
+    if status == 400 and extra:  # same fallback as the collector
+        status, payload, ms, error = checker.get_json(path, paging)
+        dropped = True
     check = "list_" + object_type
     if error:
         return _row(check, path, FAIL, error, status, ms)
@@ -203,7 +210,39 @@ def check_resource(checker, config, object_type, path):
     detail += "; first page had %d object(s)" % len(items)
     if items and isinstance(items[0], dict):
         detail += "; fields: %s" % ", ".join(sorted(items[0])[:15])
+        if found is not None:
+            found.append(items[0])
+    if extra:
+        query = "&".join("%s=%s" % kv for kv in sorted(extra.items()))
+        detail += ("; the API rejected ?%s (HTTP 400), so it was left out" % query if dropped
+                   else "; with ?%s" % query)
     return _row(check, path, PASS, detail, status, ms)
+
+
+def check_pipeline_item(checker, config, kind, item, user):
+    """Detail or status operation for one pipeline. A failure is a warning: both are optional."""
+    from .enrich import ID_KEYS, _status_value
+    from .normalize import SPL2_KEYS, _first
+
+    check = "%s_pipeline" % kind
+    object_id = _first(item, ID_KEYS)
+    if object_id is None:
+        return _row(check, "", SKIP, "the first pipeline has no recognisable ID field")
+    path = config.item_path("pipelines", kind, object_id, user)
+    if path is None:
+        return _row(check, "", SKIP, "[api] pipelines_%s_path is empty" % kind)
+    status, payload, ms, error = checker.get_json(path, {"output_mode": "json"})
+    if error:
+        return _row(check, path, WARN, "%s; the collector will %s" % (
+            error, "use the list data" if kind == "detail" else "record status as unknown"), status, ms)
+    if kind == "status":
+        return _row(check, path, PASS, "deployment status: %s" % _status_value(payload), status, ms)
+    has_spl2 = isinstance(payload, dict) and _first(payload, SPL2_KEYS) is not None
+    list_has = _first(item, SPL2_KEYS) is not None
+    detail = "SPL2 in detail: %s; SPL2 in list: %s" % ("yes" if has_spl2 else "no", "yes" if list_has else "no")
+    if isinstance(payload, dict):
+        detail += "; fields: %s" % ", ".join(sorted(payload)[:15])
+    return _row(check, path, PASS if has_spl2 or list_has else WARN, detail, status, ms)
 
 
 def run_checks(http_get, config, auth_mode, types, include_openapi=True, clock=time.monotonic):
@@ -235,7 +274,11 @@ def run_checks(http_get, config, auth_mode, types, include_openapi=True, clock=t
         if name == "openapi":
             rows.extend(check_openapi(checker, path))
         else:
-            rows.append(check_resource(checker, config, name, path))
+            found = []
+            rows.append(check_resource(checker, config, name, path, found))
+            if name == "pipelines" and found:
+                for kind in ("detail", "status"):
+                    rows.append(check_pipeline_item(checker, config, kind, found[0], user))
 
     counts = {}
     for row in rows:

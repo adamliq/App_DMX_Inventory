@@ -28,6 +28,8 @@ def routes(**overrides):
         OPENAPI: load_fixture("openapi.json"),
         BASE + "pipelines": load_fixture("pipelines.json"),
         BASE + "destinations": load_fixture("destinations.json"),
+        BASE + "pipelines/p-001": {"id": "p-001", "spl2": "$pipeline = | from $source | into $destination;"},
+        BASE + "pipelines/p-001/status": {"status": "APPLIED"},
     }
     r.update(overrides)
     return {k: v for k, v in r.items() if v is not None}
@@ -188,3 +190,30 @@ def test_methods_fixed_path_config_has_one_context():
     api = FakeApi(dict(_ctx("admin"), **{"/x/openapi": load_fixture("openapi.json")}))
     _, m, rec = methods([("current_user", api)], types=(), config=config)
     assert len(m) == 1 and m[0]["result"] == "pass" and "session + configured" in m[0]["detail"]
+
+
+def test_detail_and_status_checks():
+    api = FakeApi(routes())
+    _, by = run(api)
+    assert by["detail_pipeline"]["result"] == "pass" and "SPL2 in detail: yes" in by["detail_pipeline"]["detail"]
+    assert by["status_pipeline"]["detail"] == "deployment status: APPLIED"
+    # Destinations are listed for the INGEST runtime.
+    dest = [p for path, p in api.calls if path == BASE + "destinations"][0]
+    assert dest["runtime"] == "INGEST" and "with ?runtime=INGEST" in by["list_destinations"]["detail"]
+    # Missing detail/status operations are warnings, not failures.
+    _, by = run(FakeApi(routes(**{BASE + "pipelines/p-001": None, BASE + "pipelines/p-001/status": None})))
+    assert by["detail_pipeline"]["result"] == "warn" and "use the list data" in by["detail_pipeline"]["detail"]
+    assert by["status_pipeline"]["result"] == "warn" and by["summary"]["result"] == "warn"
+
+
+def test_runtime_parameter_rejected_falls_back():
+    def picky(params):
+        return (400, {"messages": []}) if "runtime" in params else load_fixture("destinations.json")
+    _, by = run(FakeApi(routes(**{BASE + "destinations": picky})))
+    assert by["list_destinations"]["result"] == "pass"
+    assert "rejected ?runtime=INGEST" in by["list_destinations"]["detail"]
+
+
+def test_workspace_not_initialised_hint():
+    _, by = run(FakeApi(routes(**{BASE + "pipelines": (412, {})})))
+    assert "workspace isn't initialised" in by["list_pipelines"]["detail"]

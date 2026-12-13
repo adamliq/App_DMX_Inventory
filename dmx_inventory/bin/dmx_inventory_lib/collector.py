@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from . import __version__
 from .config import OBJECT_TYPES, SINGULAR, split_list
+from .enrich import enrich_pipelines
 from .normalize import filter_runtime, normalize
 from .state import RunLock, assign_ids, diff
 
@@ -56,6 +57,11 @@ def preview(client, types, config):
         if excluded:
             yield {"object_type": SINGULAR[object_type], "status": "info",
                    "error": "%d object(s) excluded by runtime_include" % excluded}
+        if object_type == "pipelines":
+            items, _, enrich_error = enrich_pipelines(client, config, items)
+            if enrich_error:
+                yield {"object_type": SINGULAR[object_type], "error": enrich_error}
+                continue
         for raw in items:
             record = normalize(object_type, raw, split_list(config.get("collector", "hash_exclude_fields")))
             record.pop("field_hashes", None)
@@ -99,6 +105,16 @@ def run(client, stores, writer, config, types, owner, auth_mode, now=time.time, 
             items, excluded, no_runtime = runtime_filter(config, object_type, result.items)
             detail["excluded_by_runtime"] = excluded
             detail["missing_runtime"] = no_runtime
+            if object_type == "pipelines":
+                items, enrich_info, enrich_error = enrich_pipelines(client, config, items)
+                detail.update(enrich_info)
+                if enrich_error:
+                    # Incomplete definitions would look like modifications.
+                    detail.update(ok=False, error=enrich_error, duration_ms=int((now() - t0) * 1000))
+                    details[singular] = detail
+                    rows.append({"object_type": singular, "status": "error", "error": enrich_error,
+                                 "http_status": result.http_status})
+                    continue
             exclude = split_list(config.get("collector", "hash_exclude_fields"))
             records = [normalize(object_type, raw, exclude) for raw in items]
             by_id, missing, duplicates = assign_ids(records)

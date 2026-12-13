@@ -19,6 +19,9 @@ HINTS = {
     401: "token rejected: check the stored service-account token has not expired",
     403: "forbidden: the token's role lacks Data Management / Ingest Processor rights (Phase 0 A3)",
     404: "endpoint not found: the DMX path is unconfirmed, check [api] in dmx_inventory.conf (Phase 0 A1)",
+    400: "bad request: the API rejected a parameter; check [api] *_query, offset_param and count_param",
+    412: "precondition failed: the pipelines workspace isn't initialised. In Data Management > Pipelines, "
+         "start a new pipeline once (you can leave without saving), then retry",
 }
 
 
@@ -111,15 +114,20 @@ class DmxClient:
         offset_param = self._config.get("api", "offset_param")
         count_param = self._config.get("api", "count_param")
 
+        extra = self._config.extra_query(object_type)
         items, pages, status = [], 0, None
         seen_first_ids = set()
         while pages < max_pages:
-            params = {"output_mode": "json", offset_param: len(items), count_param: page_size}
+            params = dict(extra)
+            params.update({"output_mode": "json", offset_param: len(items), count_param: page_size})
             try:
                 status, body = self._get(path, params)
             except Exception as exc:  # transport failure
                 return FetchResult(object_type, False, status, items, "request failed: %s" % exc, pages)
             pages += 1
+            if status == 400 and extra and not items:
+                extra = {}  # the API doesn't take the extra parameters: ask again without them
+                continue
             if status != 200:
                 hint = HINTS.get(status, "unexpected HTTP status")
                 return FetchResult(object_type, False, status, items,
@@ -147,3 +155,19 @@ class DmxClient:
             return FetchResult(object_type, False, status, items,
                                "stopped after max_pages=%d; raise [api] max_pages" % max_pages, pages)
         return FetchResult(object_type, True, status, items, None, pages)
+
+    def fetch_item(self, object_type, kind, object_id):
+        """GET one per-object operation. Returns (ok, http_status, payload, error)."""
+        path = self._config.item_path(object_type, kind, object_id, self._user)
+        if path is None:
+            return False, None, None, "%s %s path is not configured" % (object_type, kind)
+        try:
+            status, body = self._get(path, {"output_mode": "json"})
+        except Exception as exc:
+            return False, None, None, "request failed: %s" % exc
+        if status != 200:
+            return False, status, None, "HTTP %s from %s" % (status, path)
+        try:
+            return True, status, json.loads(body.decode("utf-8") if isinstance(body, bytes) else body), None
+        except ValueError as exc:
+            return False, status, None, "cannot parse %s: %s" % (path, exc)

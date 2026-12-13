@@ -73,6 +73,12 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
 ```
 
 - Read-only: only `GET` calls to DMX.
+- Per pipeline, it also requests the full definition
+  (`pipelines/{id}`, only when the list has no SPL2) and the deployment
+  status (`pipelines/{id}/status`: `APPLYING`, `APPLIED`, `UNKNOWN`, ...).
+  A failed status lookup is recorded as `unknown`. Destinations are listed
+  with `?runtime=INGEST`. `[collector] fetch_detail`, `fetch_status` and
+  `[api] *_query` control this.
 - Credential-like fields (`password`, `secret`, `token`, `apiKey`,
   `secretAccessKey`, ...) are redacted before anything is indexed or stored.
 - A failed fetch never updates the baseline, so it can't produce false
@@ -88,9 +94,9 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
 2. **Create the role** `dmx_inventory_user` (inherits `user`, search access to
    `dmx_inventory`) for people who should see the dashboards.
 3. **Upload the app.** The ready-built package is
-   [`releases/dmx_inventory-0.9.0.spl`](releases/dmx_inventory-0.9.0.spl):
+   [`releases/dmx_inventory-0.10.0.spl`](releases/dmx_inventory-0.10.0.spl):
    ```bash
-   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.9.0.spl
+   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.10.0.spl
    ```
    or *Apps > Manage Apps > Upload app*. Upload runs Splunk's vetting.
 4. **Optional: store a service-account token.** There's no compulsory setup:
@@ -284,6 +290,13 @@ count_param = count
 [collector]
 types = pipelines,destinations
 runtime_include = INGEST
+fetch_detail = auto        # auto | always | never
+fetch_status = true
+
+[api]
+destinations_query = runtime=INGEST
+pipelines_detail_path = pipelines/{id}
+pipelines_status_path = pipelines/{id}/status
 ```
 
 If the response shape isn't recognised, the error says which top-level keys
@@ -313,7 +326,7 @@ pip install -r requirements-dev.txt
 pytest -q tests                        # no Splunk needed; probe tests need pwsh
 python3 tools/build_dashboards.py      # regenerate Dashboard Studio views
 python3 tools/package.py              # rebuild releases/dmx_inventory-<version>.spl
-splunk-appinspect inspect releases/dmx_inventory-0.9.0.spl --mode precert --included-tags cloud
+splunk-appinspect inspect releases/dmx_inventory-0.10.0.spl --mode precert --included-tags cloud
 ```
 
 Tests cover parsing, secret scrubbing, diffing, the lock, the chunked
