@@ -94,9 +94,9 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
 2. **Create the role** `dmx_inventory_user` (inherits `user`, search access to
    `dmx_inventory`) for people who should see the dashboards.
 3. **Upload the app.** The ready-built package is
-   [`releases/dmx_inventory-0.11.1.spl`](releases/dmx_inventory-0.11.1.spl):
+   [`releases/dmx_inventory-0.11.2.spl`](releases/dmx_inventory-0.11.2.spl):
    ```bash
-   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.11.1.spl
+   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.11.2.spl
    ```
    or *Apps > Manage Apps > Upload app*. Upload runs Splunk's vetting.
 4. **Optional: store a service-account token.** There's no compulsory setup:
@@ -329,7 +329,7 @@ pip install -r requirements-dev.txt
 pytest -q tests                        # no Splunk needed; probe tests need pwsh
 python3 tools/build_dashboards.py      # regenerate Dashboard Studio views
 python3 tools/package.py              # rebuild releases/dmx_inventory-<version>.spl
-splunk-appinspect inspect releases/dmx_inventory-0.11.1.spl --mode precert --included-tags cloud
+splunk-appinspect inspect releases/dmx_inventory-0.11.2.spl --mode precert --included-tags cloud
 ```
 
 Tests cover parsing, secret scrubbing, diffing, the lock, the chunked

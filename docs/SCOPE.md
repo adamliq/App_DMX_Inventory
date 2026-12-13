@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.11.1 built (field names, paging and contract paths from Splunk's API walkthrough), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
+| **Status** | v0.11.2 built (field names, paging and contract paths from Splunk's API walkthrough), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
 | **Date** | 2026-11-09 |
 | **Source** | *Splunk Cloud Ingest Processor (DMX): Inventory & App Integration Handover*; *Splunk Cloud Ingest Processor pipeline inventory* (engineering handover, 4 Dec 2026) |
 | **Target platform** | Splunk Cloud Platform, **Victoria experience**, with **Ingest Processor** enabled, **clustered search heads** (all confirmed) |
@@ -663,9 +663,27 @@ from `pipelines/{id}/status`.
 | Destination bindings | `parameters[].destinationId` of type `DESTINATION` fills `destination_ids`, so the "used by" view on the Destinations dashboard works with the documented shape |
 | Change detection | `publishedAt` is left out of the hash: applying a pipeline is not a definition change |
 
-**Still open.** The *List destinations*, *Get pipeline* and OpenAPI
-reference pages (the PDFs sent were blank), so destination field names
-and whether destinations take `?runtime=` are unconfirmed. `createdBy`,
-`createdAt` and `publishedAt` are kept in the raw event but have no
-lookup column.
+### v0.11.2: the *List destinations* API reference
+
+**Confirmed.** `GET .../v1/data/destinations` with `count`, `offset` and
+`runtime` (`EDGE` or `INGEST`), so the default `destinations_query =
+runtime=INGEST` is right. Same `items` / `pagination` envelope. Items have
+`id`, `name`, `resourceName`, `namespace`, `kind` (`AWSS3`, `AWS_S3`,
+`AZURE_ABS`, `GEFYRA`, `HECEXPORTER`, `INDEXER`, `MDL_RAW`, `O11YCONTEXT`),
+`description` and the created/updated fields. No runtime or status field,
+and no connection settings, so there are no secrets in the list. The token
+may be a splunkd token or a session key (the app exchanges it itself),
+which supports the "my user" mode.
+
+| Change | Detail |
+|---|---|
+| `resource_name` | `resourceName` is stored on destinations and in the lookup. The "used by" join matches a pipeline's reference against id, name or resource name |
+
+`kind` already mapped to `destination_type`.
+
+**Still open.** The *Get pipeline* and OpenAPI reference pages (the PDFs
+sent were blank). Whether a pipeline's `destinationId` is the
+destination's `id` or its `resourceName` is not stated; the join accepts
+either. `createdBy`, `createdAt` and `publishedAt` are kept in the raw
+event but have no lookup column.
 

@@ -189,6 +189,8 @@ def normalize(object_type, raw, hash_exclude=DEFAULT_HASH_EXCLUDE):
                                            | set(_parameter_destinations(clean.get("parameters"))))
     elif object_type == "destinations":
         record["destination_type"] = _as_text(_first(clean, DESTINATION_TYPE_KEYS))
+        # The stable name other APIs may use to refer to this destination.
+        record["resource_name"] = _as_text(clean.get("resourceName"))
     elif object_type == "datasets":
         record["dataset_kind"] = _as_text(_first(clean, DATASET_KIND_KEYS))
     record["raw"] = clean

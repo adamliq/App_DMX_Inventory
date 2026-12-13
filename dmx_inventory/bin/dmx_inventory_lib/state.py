@@ -14,7 +14,7 @@ import json
 KV_FIELDS = ("object_id", "name", "status", "modified_time", "modified_by", "runtime", "content_hash")
 TYPE_FIELDS = {
     "pipelines": ("pipeline_spl2", "source_filter", "destination_ids"),
-    "destinations": ("destination_type",),
+    "destinations": ("destination_type", "resource_name"),
     "datasets": ("dataset_kind",),
 }
 

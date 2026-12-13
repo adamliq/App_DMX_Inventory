@@ -286,3 +286,13 @@ def test_server_page_cap_below_page_size_still_pages():
                                                               "offset": params["offset"]}}).encode()
     result = DmxClient(get, Config(), "u").fetch("pipelines")
     assert result.ok and len(result.items) == 70 and result.pages == 3
+
+
+def test_documented_destination():
+    from dmx_inventory_lib.normalize import normalize
+    raw = {"id": "dest-1", "name": "main index", "resourceName": "main_index", "namespace": "ns",
+           "kind": "INDEXER", "description": "d", "createdAt": "2026-01-15T08:00:00Z",
+           "updatedAt": "2026-01-16T08:00:00Z", "createdBy": "johndoe", "updatedBy": "janedoe"}
+    rec = normalize("destinations", raw)
+    assert rec["object_id"] == "dest-1" and rec["destination_type"] == "INDEXER"
+    assert rec["resource_name"] == "main_index" and rec["modified_by"] == "janedoe"
