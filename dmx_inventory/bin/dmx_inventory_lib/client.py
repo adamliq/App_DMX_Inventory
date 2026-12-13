@@ -101,9 +101,10 @@ def extract_items(payload, object_type):
         if isinstance(payload.get(key), int):
             total = payload[key]
             break
-    paging = payload.get("paging")
-    if total is None and isinstance(paging, dict) and isinstance(paging.get("total"), int):
-        total = paging["total"]
+    for key in ("pagination", "paging"):  # documented shape: {"items": [...], "pagination": {"total": n, ...}}
+        paging = payload.get(key)
+        if total is None and isinstance(paging, dict) and isinstance(paging.get("total"), int):
+            total = paging["total"]
     preferred = (object_type,) + tuple(k for k in LIST_KEYS if k != object_type)
     for key in preferred:
         if isinstance(payload.get(key), list):

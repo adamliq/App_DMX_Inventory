@@ -250,3 +250,39 @@ def test_article_shaped_pipeline_normalizes():
     rec = normalize("pipelines", raw)
     assert rec["pipeline_spl2"] == raw["pipelineBody"] and rec["runtime"] == "INGEST"
     assert "cisco:asa" in rec["source_filter"] and "EQUAL" in rec["source_filter"]
+
+
+DOCUMENTED_PIPELINE = {
+    "id": "8997ab96-1b58-45d0-bcd9-70c2d7ad98a4", "name": "my-pipeline", "description": "string",
+    "runtime": "INGEST", "pipelineBody": "$pipeline = | from $source | into $destination;",
+    "sourceFilters": [{"key": "sourcetype", "operator": "IN", "values": ["string"]}],
+    "parameters": [{"name": "destination", "type": "DESTINATION", "destinationId": "dest-1",
+                    "destinationName": "string"}, {"name": "other", "type": "SOMETHING", "destinationId": "x"}],
+    "createdAt": "2026-01-15T08:00:00Z", "updatedAt": "2026-01-15T08:00:00Z",
+    "publishedAt": "2026-01-15T08:00:00Z", "createdBy": "johndoe", "updatedBy": "janedoe"}
+
+
+def test_documented_list_response():
+    from dmx_inventory_lib.client import extract_items
+    from dmx_inventory_lib.normalize import normalize
+    items, total = extract_items({"items": [DOCUMENTED_PIPELINE],
+                                  "pagination": {"total": 41, "perPage": 30, "offset": 0}}, "pipelines")
+    assert total == 41 and len(items) == 1
+    rec = normalize("pipelines", items[0])
+    assert rec["destination_ids"] == ["dest-1"] and rec["modified_by"] == "janedoe"
+    assert rec["modified_time"] == "2026-01-15T08:00:00Z" and rec["pipeline_spl2"].startswith("$pipeline")
+    republished = dict(DOCUMENTED_PIPELINE, publishedAt="2026-02-01T00:00:00Z")
+    assert normalize("pipelines", republished)["content_hash"] == normalize("pipelines", DOCUMENTED_PIPELINE)["content_hash"]
+
+
+def test_server_page_cap_below_page_size_still_pages():
+    """perPage (30) can be smaller than the count asked for; pagination.total keeps the loop going."""
+    from dmx_inventory_lib.client import DmxClient
+    everything = [{"id": "p-%d" % i} for i in range(70)]
+
+    def get(path, params):
+        page = everything[params["offset"]:params["offset"] + 30]
+        return 200, json.dumps({"items": page, "pagination": {"total": 70, "perPage": 30,
+                                                              "offset": params["offset"]}}).encode()
+    result = DmxClient(get, Config(), "u").fetch("pipelines")
+    assert result.ok and len(result.items) == 70 and result.pages == 3

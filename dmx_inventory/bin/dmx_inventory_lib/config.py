@@ -69,7 +69,7 @@ DEFAULTS = {
         # field are kept and counted, because the field name is unconfirmed.
         "runtime_include": "INGEST",
         # Top-level fields ignored for change detection (transient state).
-        "hash_exclude_fields": "status,state,deploymentStatus,deployment_status,deployment,applied,"
+        "hash_exclude_fields": "status,state,deploymentStatus,deployment_status,deployment,applied,publishedAt,"
                                "observedAt,observed_at,lastObserved,health,healthStatus",
     },
 }

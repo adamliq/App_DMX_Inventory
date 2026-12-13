@@ -195,8 +195,9 @@ function Get-Items($Payload, [string]$Type) {
     if (-not $names.Count) { return $null }
     $total = $null
     foreach ($k in $TotalKeys) { if ($names -contains $k -and (Get-Prop $Payload $k) -is [ValueType]) { $total = [int](Get-Prop $Payload $k); break } }
-    if ($null -eq $total -and $names -contains 'paging') {
-        $paging = Get-Prop $Payload 'paging'
+    foreach ($pk in @('pagination', 'paging')) {
+        if ($null -ne $total -or $names -notcontains $pk) { continue }
+        $paging = Get-Prop $Payload $pk
         if (@(Get-PropNames $paging) -contains 'total') { $total = [int]$paging.total }
     }
     $order = @($Type) + @($ListKeys | Where-Object { $_ -ne $Type })

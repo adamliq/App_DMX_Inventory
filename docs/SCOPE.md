@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.11.0 built (field names and contract paths from Splunk's API walkthrough), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
+| **Status** | v0.11.1 built (field names, paging and contract paths from Splunk's API walkthrough), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
 | **Date** | 2026-11-09 |
 | **Source** | *Splunk Cloud Ingest Processor (DMX): Inventory & App Integration Handover*; *Splunk Cloud Ingest Processor pipeline inventory* (engineering handover, 4 Dec 2026) |
 | **Target platform** | Splunk Cloud Platform, **Victoria experience**, with **Ingest Processor** enabled, **clustered search heads** (all confirmed) |
@@ -642,7 +642,30 @@ supplied. This replaces the search-summary reading above.
 | Error text | Failures include the API's own `message` (first 400 characters), so a 412 shows the URL to open |
 | Remote script | HEC submits send one `X-Splunk-Request-Channel` per run |
 
-**Still open.** The list operations and their parameters (see above), and
-a "where does this pipeline send data" field: with no binding in the
-object, it would have to be parsed from `into $name` in the SPL2.
+### v0.11.1: the *List pipelines* API reference
+
+**Source.** The Data Management Service API reference page *List
+pipelines*, pasted by the app owner.
+
+**Confirmed.** `GET /servicesNS/{user}/dmx/v1/data/pipelines`, bearer
+auth, query parameters `count` (0 = all), `offset` (default 0) and
+`jobId`. No `runtime` parameter, so EDGE pipelines are filtered locally.
+The response is `{"items": [...], "pagination": {"total", "perPage",
+"offset"}}`. The list carries `pipelineBody`, so no detail request is
+needed. Items also have `parameters` (`[{name, type: "DESTINATION",
+destinationId, destinationName}]`), `createdAt`, `updatedAt`,
+`publishedAt`, `createdBy`, `updatedBy`. No status field: status comes
+from `pipelines/{id}/status`.
+
+| Change | Detail |
+|---|---|
+| Paging | `pagination.total` is read (Python and the probe). Before, a server page cap below `page_size` (the example shows `perPage: 30`, the app asks for 100) would have ended collection after the first page |
+| Destination bindings | `parameters[].destinationId` of type `DESTINATION` fills `destination_ids`, so the "used by" view on the Destinations dashboard works with the documented shape |
+| Change detection | `publishedAt` is left out of the hash: applying a pipeline is not a definition change |
+
+**Still open.** The *List destinations*, *Get pipeline* and OpenAPI
+reference pages (the PDFs sent were blank), so destination field names
+and whether destinations take `?runtime=` are unconfirmed. `createdBy`,
+`createdAt` and `publishedAt` are kept in the raw event but have no
+lookup column.
 
