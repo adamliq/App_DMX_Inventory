@@ -121,6 +121,13 @@ def test_alternate_management_port_path():
     assert "$" not in stripped
 
 
+def test_alternate_direct_console_path():
+    with open(os.path.join(APP, "default", "data", "ui", "views", "dmx_connection_test.xml")) as f:
+        view = f.read()
+    assert 'href="https://px.scs.splunk.com/$scs_tenant|u$"' in view
+    assert 'token="scs_tenant"' in view and 'depends="$scs_tenant$"' in view
+
+
 def test_connection_test_screen_covers_collection_methods():
     from xml.dom import minidom
     doc = minidom.parse(os.path.join(APP, "default", "data", "ui", "views", "dmx_connection_test.xml"))

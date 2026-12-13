@@ -94,9 +94,9 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
 2. **Create the role** `dmx_inventory_user` (inherits `user`, search access to
    `dmx_inventory`) for people who should see the dashboards.
 3. **Upload the app.** The ready-built package is
-   [`releases/dmx_inventory-0.12.0.spl`](releases/dmx_inventory-0.12.0.spl):
+   [`releases/dmx_inventory-0.12.1.spl`](releases/dmx_inventory-0.12.1.spl):
    ```bash
-   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.12.0.spl
+   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.12.1.spl
    ```
    or *Apps > Manage Apps > Upload app*. Upload runs Splunk's vetting.
 4. **Optional: store a service-account token.** There's no compulsory setup:
@@ -206,6 +206,19 @@ https://<stack>.splunkcloud.com/en-US/splunkd/__raw/servicesNS/<username>/dmx_in
 These go to Splunk Web (port 443), not the management port, so they work
 from any browser signed in to the stack, without the ACS `search-api` allow
 list. The page fills in the stack, locale and username.
+
+**Alternate path: direct console.** Enter your tenant name on the page to get
+a button to the Data Management console:
+
+```
+https://px.scs.splunk.com/<your-tenant-name>
+```
+
+It opens in your browser through single sign-on. Use it to compare what the
+console shows with what the checks return, or to initialise the pipelines
+workspace after an HTTP 412. It's a browser path only: the app can't collect
+through it, because the console's own API needs a Splunk Cloud Services token
+that only Splunk's `dmx` app can obtain.
 
 **Alternate path on port 8089.** Enter the stack host on the page to get the
 same links straight to splunkd:
@@ -336,7 +349,7 @@ pip install -r requirements-dev.txt
 pytest -q tests                        # no Splunk needed; probe tests need pwsh
 python3 tools/build_dashboards.py      # regenerate Dashboard Studio views
 python3 tools/package.py              # rebuild releases/dmx_inventory-<version>.spl
-splunk-appinspect inspect releases/dmx_inventory-0.12.0.spl --mode precert --included-tags cloud
+splunk-appinspect inspect releases/dmx_inventory-0.12.1.spl --mode precert --included-tags cloud
 ```
 
 Tests cover parsing, secret scrubbing, diffing, the lock, the chunked

@@ -114,6 +114,29 @@ curl -H "Authorization: Bearer $$SPLUNK_TOKEN" -H "Accept: application/yaml" -o 
   </row>
   <row>
     <panel>
+      <title>Alternate path: direct console (https://px.scs.splunk.com/&lt;tenant&gt;)</title>
+      <input type="text" token="scs_tenant" searchWhenChanged="true">
+        <label>Tenant name (usually your stack name)</label>
+      </input>
+      <html rejects="$scs_tenant$">
+        <p>Enter your Splunk Cloud tenant name to show a link to the Data Management console at
+        <code>https://px.scs.splunk.com/&lt;your-tenant-name&gt;</code>.</p>
+      </html>
+      <html depends="$scs_tenant$">
+        <p>
+          <a class="btn btn-primary" href="https://px.scs.splunk.com/$scs_tenant|u$" target="_blank">Open the direct console</a>
+        </p>
+        <p>This opens the Data Management console for tenant <b>$scs_tenant$</b> in a new tab, signed in through your
+        Splunk Cloud single sign-on. Use it to see the pipelines and destinations by eye and compare them with what
+        the checks below return, or to initialise the pipelines workspace after an HTTP 412.</p>
+        <p>It is a browser path only. The app can't collect through it: the console's own API needs a Splunk Cloud
+        Services token that only Splunk's <code>dmx</code> app can obtain, which is why collection uses
+        <code>servicesNS/&lt;user&gt;/dmx</code> on the search head.</p>
+      </html>
+    </panel>
+  </row>
+  <row>
+    <panel>
       <title>Overall</title>
       <single>
         <search base="checks">
@@ -358,6 +381,7 @@ python scripts/dmx_collect_remote.py --from-dir exports --output files --out-dir
           <tr><td>SPL <code>| rest</code></td><td>Search head</td><td>The two panels above</td><td>No</td></tr>
           <tr><td>Splunk Web, <code>/splunkd/__raw/servicesNS/</code></td><td>Your browser (port 443)</td><td>Splunk Web buttons</td><td>No</td></tr>
           <tr><td>Browser on port 8089</td><td>Your browser (allow-listed IP, password login)</td><td>8089 buttons</td><td>Port yes; password login no</td></tr>
+          <tr><td>Direct console, <code>px.scs.splunk.com/&lt;tenant&gt;</code></td><td>Your browser (single sign-on)</td><td>Direct console button</td><td>Yes, as a console; not for collection</td></tr>
           <tr><td>App endpoint <code>/services/dmx_inventory/openapi</code></td><td>Search head, for the download</td><td>Download buttons</td><td>This app</td></tr>
         </table>
       </html>
@@ -372,7 +396,7 @@ python scripts/dmx_collect_remote.py --from-dir exports --output files --out-dir
           <tr><td>request failed (timeout, TLS, refused)</td><td>The search head's management port; this test always calls 127.0.0.1.</td></tr>
           <tr><td>HTTP 401 / 403</td><td>Token validity, the token user's roles, and the documented capabilities in the <b>identity</b> row (<code>admin_all_objects</code> also covers the two pipeline ones).</td></tr>
           <tr><td>HTTP 404</td><td>This search head serves the Data Management APIs (<b>dmx_app</b> row), the app version, and <code>[api] base_path</code> / <code>openapi_path</code> in <code>dmx_inventory.conf</code>.</td></tr>
-          <tr><td>HTTP 412 (precondition failed)</td><td>The pipelines workspace isn't initialised. Open the URL in the row's <b>API said</b> text (or Data Management &gt; Pipelines), select <b>New pipeline</b>, choose Edge Processor if asked, then re-run. You don't need to save.</td></tr>
+          <tr><td>HTTP 412 (precondition failed)</td><td>The pipelines workspace isn't initialised. Open the URL in the row's <b>API said</b> text (or the direct console above, or Data Management &gt; Pipelines), select <b>New pipeline</b>, choose Edge Processor if asked, then re-run. You don't need to save.</td></tr>
           <tr><td>HTTP 409 on a pipeline</td><td>Only for writes (deleting an applied pipeline). This app never writes.</td></tr>
           <tr><td>Paths in the OpenAPI document look different</td><td>Expected. The document lists operations under <code>/servicesNS/{user}/{app}/dms/v1alpha1/data</code>; call the part after <code>/data</code> on <code>[api] base_path</code> (the <b>openapi_get</b> rows show it).</td></tr>
           <tr><td>Shape not recognised</td><td>Compare the downloaded OpenAPI document with the response; send a scrubbed sample.</td></tr>

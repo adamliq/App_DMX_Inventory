@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.12.0 built (generated-token option; field names, paging and contract paths from Splunk's API walkthrough), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
+| **Status** | v0.12.1 built (generated-token option; field names, paging and contract paths from Splunk's API walkthrough), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
 | **Date** | 2026-11-09 |
 | **Source** | *Splunk Cloud Ingest Processor (DMX): Inventory & App Integration Handover*; *Splunk Cloud Ingest Processor pipeline inventory* (engineering handover, 4 Dec 2026) |
 | **Target platform** | Splunk Cloud Platform, **Victoria experience**, with **Ingest Processor** enabled, **clustered search heads** (all confirmed) |
@@ -750,3 +750,16 @@ that should only happen when asked for.
 **Not verified on a stack.** The request parameters follow Splunk's
 *Create authentication tokens* documentation; the fake splunkd in the tests
 only mirrors them.
+
+### v0.12.1: direct console link
+
+The Connection test page has a new panel, *Alternate path: direct console*.
+Enter the tenant name and it shows a button to
+`https://px.scs.splunk.com/<tenant>`, the Data Management console.
+
+This is a browser link, not a collection method. The console is a web
+application signed in through single sign-on; its API takes a Splunk Cloud
+Services token, which the API reference says the `dmx` app obtains itself
+("no SCS token is supplied by the caller"). No documented way exists for
+this app to call it, so collection stays on `servicesNS/<user>/dmx`.
+
