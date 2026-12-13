@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.11.3 built (field names, paging and contract paths from Splunk's API walkthrough), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
+| **Status** | v0.11.4 built (field names, paging and contract paths from Splunk's API walkthrough), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
 | **Date** | 2026-11-09 |
 | **Source** | *Splunk Cloud Ingest Processor (DMX): Inventory & App Integration Handover*; *Splunk Cloud Ingest Processor pipeline inventory* (engineering handover, 4 Dec 2026) |
 | **Target platform** | Splunk Cloud Platform, **Victoria experience**, with **Ingest Processor** enabled, **clustered search heads** (all confirmed) |
@@ -698,7 +698,22 @@ DMS-relative (matches the prefix handling added in v0.11.0). Responses:
 The app doesn't send `Accept: application/yaml` itself. If the stack
 refuses the request without it (HTTP 406), that needs a follow-up.
 
-**Still open.** The *Get pipeline* reference page (the PDF sent was blank). Whether a pipeline's `destinationId` is the
+### v0.11.4: the *Get pipeline* reference
+
+**What the page shows.** `GET .../v1/data/pipelines/{id}` returns the same
+object as a list item, with one difference: `parameters[].destinationId`
+is "returned when retrieving a single pipeline; omitted from the list
+response". `destinationId` is the destination's `id` from the
+Destinations API. `publishedAt` is a storage timestamp, not a deployment
+status. `sourceFilters[].operator` is one of `EQUAL`, `IN`, `LIKE`,
+`MATCH`, `GREATER`, `LESS` (and `_EQUAL` forms), each with a `NOT_` form,
+plus `IS_NULL` / `IS_NOT_NULL`.
+
+| Change | Detail |
+|---|---|
+| Destination bindings | `fetch_detail = auto` now also reads the single pipeline when a list entry has a `DESTINATION` binding without `destinationId`. Without this, `destination_ids` held the destination's name instead of its id. Pipelines with no bindings (the article says INGEST pipelines have none) cost no extra request |
+
+**Still open.** Nothing from the reference pages. Whether a pipeline's `destinationId` is the
 destination's `id` or its `resourceName` is not stated; the join accepts
 either. `createdBy`, `createdAt` and `publishedAt` are kept in the raw
 event but have no lookup column.

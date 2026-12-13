@@ -1,7 +1,8 @@
 """Per-pipeline detail and deployment status.
 
-The list operation may leave out the SPL2, and deployment status is a
-separate operation:
+The list operation leaves out each destination binding's destinationId (and
+on some versions may leave out the SPL2), and deployment status is a separate
+operation:
     GET <base>/pipelines/{id}           full definition
     GET <base>/pipelines/{id}/status    APPLYING, APPLIED, UNKNOWN, ...
 
@@ -25,7 +26,15 @@ UNKNOWN = "unknown"
 def _wants_detail(mode, item):
     if mode == "always":
         return True
-    return mode == "auto" and _first(item, SPL2_KEYS) is None
+    return mode == "auto" and (_first(item, SPL2_KEYS) is None or _unbound_destination(item))
+
+
+def _unbound_destination(item):
+    """The list response leaves destinationId out of parameter bindings; only the single-pipeline read has it."""
+    parameters = item.get("parameters")
+    return isinstance(parameters, list) and any(
+        isinstance(p, dict) and str(p.get("type", "")).upper() == "DESTINATION" and not p.get("destinationId")
+        for p in parameters)
 
 
 def _status_value(payload):

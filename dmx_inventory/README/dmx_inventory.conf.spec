@@ -75,7 +75,8 @@ max_batch_bytes = <positive integer>
 * Maximum size of one receivers/simple POST. Default: 1000000
 fetch_detail = auto | always | never
 * Fetch each pipeline's full definition. auto: only for pipelines whose list
-  entry has no SPL2. If only some pipelines return it, the run fails for
+  entry has no SPL2, or has a destination binding without its destinationId
+  (the list response omits it). If only some pipelines return it, the run fails for
   pipelines and the previous inventory is kept; if none do (404/405), list
   data is used.
 * Default: auto

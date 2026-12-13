@@ -134,3 +134,22 @@ def test_list_query_and_400_fallback():
 
     always_400 = DmxClient(FakeApi({BASE + "destinations": (400, {})}), config, "svc_dmx").fetch("destinations")
     assert not always_400.ok and "bad request" in always_400.error
+
+
+def test_auto_fetches_detail_for_destination_bindings_the_list_leaves_out():
+    """Documented: parameters[].destinationId is returned by Get pipeline and omitted from List pipelines."""
+    from dmx_inventory_lib import enrich
+    from dmx_inventory_lib.normalize import normalize
+    bound = {"id": "p-1", "pipelineBody": "x", "parameters": [{"name": "destination", "type": "DESTINATION"}]}
+    plain = {"id": "p-2", "pipelineBody": "y"}  # INGEST pipelines carry no bindings: no extra request
+    calls = []
+
+    class Client:
+        def fetch_item(self, object_type, kind, object_id):
+            calls.append((kind, object_id))
+            return True, 200, dict(bound, parameters=[{"name": "destination", "type": "DESTINATION",
+                                                       "destinationId": "dest-1", "destinationName": "main"}]), None
+    items, info, error = enrich.enrich_pipelines(Client(), Config({"collector": {"fetch_status": "false"}}),
+                                                 [bound, plain])
+    assert error is None and calls == [("detail", "p-1")] and info["detail_fetched"] == 1
+    assert normalize("pipelines", items[0])["destination_ids"] == ["dest-1"]
