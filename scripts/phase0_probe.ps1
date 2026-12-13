@@ -283,7 +283,7 @@ $DocumentedCapabilities = [ordered]@{
     edit_spl2_datasets                = 'destinations'
 }
 $RuntimeKeys = @('runtime', 'runtimeType', 'runtime_type', 'processorType')
-$Spl2Keys = @('spl2', 'spl', 'SPL2', 'module', 'definition', 'pipeline', 'query')
+$Spl2Keys = @('pipelineBody', 'spl2', 'spl', 'SPL2', 'module', 'definition', 'pipeline', 'query')
 
 function ConvertTo-Version([string]$Text) {
     $clean = ($Text -split '[^0-9.]')[0].Trim('.')
@@ -327,6 +327,14 @@ function Save-Scrubbed([string]$Name, $Json) {
     $cleanText = ConvertTo-Json -InputObject $scrubbed -Depth 100 -Compress
     Save-Json "$Name.scrubbed.json" $scrubbed | Out-Null
     return ([regex]::Matches($cleanText, [regex]::Escape($Redacted))).Count
+}
+
+# The contract lists operations under e.g. /servicesNS/{user}/{app}/dms/v1alpha1/data/...; only the part
+# after /data is appended to the real base ($DmxBase$DataPrefix).
+function Get-DataRelativePath([string]$Path) {
+    $rel = [regex]::Replace($Path, '^(?:/[^/]+)*?/data(?=/|$)', '')
+    if (-not $rel) { return '/' }
+    return $rel
 }
 
 function Get-NameFromPath([string]$Path) {
@@ -588,20 +596,20 @@ if (-not $SkipOpenApi) {
         foreach ($p in (Get-Prop $spec 'paths').PSObject.Properties) {
             $get = Get-Prop $p.Value 'get'
             if ($null -eq $get) { continue }
+            $rel = Get-DataRelativePath $p.Name
             $getOps += [pscustomobject]@{
-                Path = $p.Name; Operation = [string](Get-Prop $get 'operationId'); Summary = [string](Get-Prop $get 'summary')
-                Placeholders = ([regex]::Matches($p.Name, '\{[^}]+\}')).Count
+                Path = $rel; SpecPath = $p.Name; Operation = [string](Get-Prop $get 'operationId'); Summary = [string](Get-Prop $get 'summary')
+                Placeholders = ([regex]::Matches($rel, '\{[^}]+\}')).Count
             }
         }
-        if (@($getOps | Where-Object { $_.Path -like '/v1/*' }).Count) { $prefix = '' }
         $summary.openapi = [ordered]@{
             title = [string](Get-Prop $info 'title'); version = [string](Get-Prop $info 'version'); servers = $servers
-            get_operations = @($getOps | ForEach-Object { [ordered]@{ path = $_.Path; operation = $_.Operation; summary = $_.Summary } })
+            get_operations = @($getOps | ForEach-Object { [ordered]@{ path = $_.SpecPath; resource = $_.Path; operation = $_.Operation; summary = $_.Summary } })
         }
         Write-Ok "Saved $specPath ($(@($getOps).Count) GET operations; title '$($summary.openapi.title)', version $($summary.openapi.version))"
         if ($servers.Count) { Write-Info "servers: $($servers -join ', ')" }
         $relevantOps = @($getOps | Where-Object { "$($_.Path) $($_.Summary)" -match 'pipeline|destination|dataset|job|status' })
-        if ($relevantOps.Count) { $relevantOps | Format-Table Path, Operation, Summary -AutoSize -Wrap | Out-String | Write-Host }
+        if ($relevantOps.Count) { $relevantOps | Format-Table SpecPath, Path, Operation, Summary -AutoSize -Wrap | Out-String | Write-Host }
         else { Write-Warn 'No GET operation mentions pipelines, destinations, datasets, jobs or status. Inspect openapi.json.' }
     }
     else {

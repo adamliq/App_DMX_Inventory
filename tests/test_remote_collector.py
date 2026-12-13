@@ -109,6 +109,8 @@ def test_hec_output_with_file_state(splunkd, tmp_path, monkeypatch):  # noqa: F8
     code, out = run(args, monkeypatch, token=None, hec="HECTOKEN")
     assert code == 0, out
     assert len(events(splunkd["hec"], "dmx:pipeline")) == 3
+    channels = set(splunkd["hec_channels"])  # one channel per run, for tokens with indexer acknowledgment
+    assert len(channels) == 1 and len(channels.pop()) == 36
     assert splunkd["submitted"] == []
     with pytest.raises(RuntimeError, match="HEC submit failed: HTTP 403"):
         run(args, monkeypatch, token=None, hec="WRONG")

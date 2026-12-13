@@ -20,9 +20,34 @@ HINTS = {
     403: "forbidden: the token's role lacks Data Management / Ingest Processor rights (Phase 0 A3)",
     404: "endpoint not found: the DMX path is unconfirmed, check [api] in dmx_inventory.conf (Phase 0 A1)",
     400: "bad request: the API rejected a parameter; check [api] *_query, offset_param and count_param",
-    412: "precondition failed: the pipelines workspace isn't initialised. In Data Management > Pipelines, "
-         "start a new pipeline once (you can leave without saving), then retry",
+    412: "precondition failed: the pipelines workspace isn't initialised. Open the URL in the API's message "
+         "(or Data Management > Pipelines), select New pipeline, choose Edge Processor if asked "
+         "(you can leave without saving), then retry",
 }
+MAX_API_MESSAGE = 400
+
+
+def api_message(body):
+    """The API's own error text from a non-200 body, or ''. DMX uses {"message": ...}, splunkd {"messages": [...]}."""
+    try:
+        payload = json.loads(body.decode("utf-8") if isinstance(body, bytes) else body)
+    except (ValueError, AttributeError, TypeError):
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    text = payload.get("message")
+    if not text and isinstance(payload.get("messages"), list) and payload["messages"]:
+        first = payload["messages"][0]
+        text = first.get("text") if isinstance(first, dict) else first
+    if not isinstance(text, str):
+        return ""
+    return " ".join(text.split())[:MAX_API_MESSAGE]
+
+
+def http_error(status, body, path=None):
+    text = "HTTP %s%s: %s" % (status, " from %s" % path if path else "", HINTS.get(status, "unexpected HTTP status"))
+    said = api_message(body)
+    return text + (" (API said: %s)" % said if said else "")
 
 
 class FetchResult:
@@ -129,9 +154,7 @@ class DmxClient:
                 extra = {}  # the API doesn't take the extra parameters: ask again without them
                 continue
             if status != 200:
-                hint = HINTS.get(status, "unexpected HTTP status")
-                return FetchResult(object_type, False, status, items,
-                                   "HTTP %s from %s: %s" % (status, path, hint), pages)
+                return FetchResult(object_type, False, status, items, http_error(status, body, path), pages)
             try:
                 payload = json.loads(body.decode("utf-8") if isinstance(body, bytes) else body)
                 page, total = extract_items(payload, object_type)
@@ -166,7 +189,8 @@ class DmxClient:
         except Exception as exc:
             return False, None, None, "request failed: %s" % exc
         if status != 200:
-            return False, status, None, "HTTP %s from %s" % (status, path)
+            said = api_message(body)
+            return False, status, None, "HTTP %s from %s%s" % (status, path, " (API said: %s)" % said if said else "")
         try:
             return True, status, json.loads(body.decode("utf-8") if isinstance(body, bytes) else body), None
         except ValueError as exc:

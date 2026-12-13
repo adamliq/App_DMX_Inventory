@@ -114,6 +114,7 @@ class FakeSplunkd(BaseHTTPRequestHandler):
         if path == "/services/collector/raw":
             if self.headers.get("Authorization") != "Splunk HECTOKEN":
                 return self._send(403, b'{"text":"Invalid token","code":4}')
+            st.setdefault("hec_channels", []).append(self.headers.get("X-Splunk-Request-Channel"))
             st.setdefault("hec", []).append((query, self._body().decode()))
             return self._send(200, b'{"text":"Success","code":0}')
         if path == "/services/receivers/simple":

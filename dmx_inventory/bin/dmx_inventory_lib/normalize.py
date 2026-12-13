@@ -40,8 +40,8 @@ STATUS_KEYS = ("deployment_status", "status", "state", "deploymentStatus")
 MODIFIED_TIME_KEYS = ("modified", "updated", "updatedAt", "updated_at", "lastModified",
                       "last_modified", "modifiedAt", "modified_at", "lastUpdated")
 MODIFIED_BY_KEYS = ("modifiedBy", "modified_by", "updatedBy", "updated_by", "lastModifiedBy")
-SPL2_KEYS = ("spl2", "spl", "SPL2", "pipeline", "definition", "query", "module")
-SOURCE_FILTER_KEYS = ("partitions", "partition", "sourceType", "sourcetype", "source_filter",
+SPL2_KEYS = ("pipelineBody", "spl2", "spl", "SPL2", "pipeline", "definition", "query", "module")
+SOURCE_FILTER_KEYS = ("sourceFilters", "partitions", "partition", "sourceType", "sourcetype", "source_filter",
                       "sourceFilter", "filter")
 DESTINATION_REF_KEYS = ("destinations", "destinationIds", "destination_ids", "destination",
                         "destinationId", "outputs")

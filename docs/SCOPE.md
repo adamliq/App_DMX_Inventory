@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.10.0 built (pipeline detail and deployment status), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
+| **Status** | v0.11.0 built (field names and contract paths from Splunk's API walkthrough), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
 | **Date** | 2026-11-09 |
 | **Source** | *Splunk Cloud Ingest Processor (DMX): Inventory & App Integration Handover*; *Splunk Cloud Ingest Processor pipeline inventory* (engineering handover, 4 Dec 2026) |
 | **Target platform** | Splunk Cloud Platform, **Victoria experience**, with **Ingest Processor** enabled, **clustered search heads** (all confirmed) |
@@ -600,4 +600,49 @@ API client; the remote script does.
 accepts `status`, `deploymentStatus`, `deployment_status`, `state`, and
 several SPL2 names), whether pipelines accept `?runtime=INGEST` (left off
 by default, filtered locally), pagination, and destination bindings.
+
+### v0.11.0: corrections from the full article
+
+**Source.** The same article, now read in full from a PDF the app owner
+supplied. This replaces the search-summary reading above.
+
+**What the article shows.**
+
+- The contract (`openapi/v1`) lists operations under
+  `/servicesNS/{user}/{app}/dms/v1alpha1/data`. That prefix is not called.
+  The part after `/data` is appended to `servicesNS/{user}/dmx/v1/data`.
+- Auth is basic (`-u user:password`) or `Authorization: Bearer <token>`.
+- Capabilities: `edit_data_management_pipeline` **or** `admin_all_objects`
+  (create, read, delete); `edit_data_management_pipeline_job` **or**
+  `admin_all_objects` (apply, cancel, status).
+- A pipeline has `id`, `name`, `description`, `runtime: "INGEST"`,
+  `pipelineBody` (the SPL2), `sampleData` and `sourceFilters`
+  (`[{key, operator, values}]`). INGEST pipelines carry no destination
+  binding: `$destination` is a reserved, system-managed sink.
+- `GET pipelines/{id}/status` returns `.status`: `APPLYING`, `APPLIED`,
+  `UNKNOWN`, `FAILED` or `CANCELED`. A pipeline that was created and never
+  applied reports `CANCELED`.
+- 412 `precondition-failed`: the response `message` holds the URL to open
+  to initialise the workspace.
+- A HEC token with indexer acknowledgment needs
+  `X-Splunk-Request-Channel`.
+- The article never lists pipelines or destinations, so the list
+  operations, pagination and `?runtime=` on a list are still unconfirmed.
+  The earlier note about `destinations?runtime=EDGE` came from the Edge
+  Processor companion article's summary.
+
+**Fixed or added.**
+
+| Change | Detail |
+|---|---|
+| SPL2 field | `pipelineBody` is read first. Before this, an article-shaped pipeline had an empty `pipeline_spl2` and `fetch_detail = auto` made a detail request per pipeline for nothing |
+| Source filter | `sourceFilters` is read into `source_filter` |
+| Phase 0 probe | Contract paths are reduced to the part after `/data` before use. With the real prefix the probe previously found no list operations (every path had two placeholders) and would have called a wrong base. `summary.json` now gives both `path` and `resource` per operation, and `resource_base` always ends in `/v1/data` |
+| Connection test | `openapi_get` rows say how to call each operation; new `openapi_coverage` row; `admin_all_objects` counts for the two pipeline capabilities |
+| Error text | Failures include the API's own `message` (first 400 characters), so a 412 shows the URL to open |
+| Remote script | HEC submits send one `X-Splunk-Request-Channel` per run |
+
+**Still open.** The list operations and their parameters (see above), and
+a "where does this pipeline send data" field: with no binding in the
+object, it would have to be parsed from `into $name` in the SPL2.
 

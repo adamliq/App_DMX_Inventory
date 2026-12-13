@@ -45,6 +45,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "dmx_inventory", "bin"))
@@ -80,7 +81,7 @@ class Http:
         self._timeout = timeout
         self._context = ssl.create_default_context(cafile=ca_file) if parts.scheme == "https" else None
 
-    def request(self, method, path, params=None, body=None, content_type=None):
+    def request(self, method, path, params=None, body=None, content_type=None, extra_headers=None):
         """Return (status, body_bytes). HTTP errors are returned, not raised."""
         url = self.base + urllib.parse.quote(path, safe="/:%")
         if params:
@@ -88,6 +89,7 @@ class Http:
         headers = {"Authorization": self._auth, "Accept": "application/json"}
         if content_type:
             headers["Content-Type"] = content_type
+        headers.update(extra_headers or {})
         data = body.encode("utf-8") if isinstance(body, str) else body
         req = urllib.request.Request(url, data=data, method=method, headers=headers)
         try:
@@ -209,10 +211,15 @@ def submit_splunk(http, index):
 
 
 def submit_hec(http, index):
+    # A HEC token with indexer acknowledgment on rejects requests without a channel
+    # (HTTP 400 "Data channel is missing"). The header is harmless when acknowledgment is off.
+    channel = {"X-Splunk-Request-Channel": str(uuid.uuid4())}
+
     def submit(body, sourcetype):
         status, resp = http.request("POST", "/services/collector/raw",
                                     {"index": index, "sourcetype": sourcetype, "source": SOURCE},
-                                    body=body, content_type="text/plain; charset=utf-8")
+                                    body=body, content_type="text/plain; charset=utf-8",
+                                    extra_headers=channel)
         _check(status, resp, "HEC submit")
     return submit
 

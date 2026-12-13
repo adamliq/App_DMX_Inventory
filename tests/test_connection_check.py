@@ -217,3 +217,36 @@ def test_runtime_parameter_rejected_falls_back():
 def test_workspace_not_initialised_hint():
     _, by = run(FakeApi(routes(**{BASE + "pipelines": (412, {})})))
     assert "workspace isn't initialised" in by["list_pipelines"]["detail"]
+
+
+def test_contract_paths_map_to_the_part_after_data():
+    f = cc.contract_resource
+    assert f("/servicesNS/{user}/{app}/dms/v1alpha1/data/pipelines/{id}/apply") == "pipelines/{id}/apply"
+    assert f("/v1/data/pipelines") == "pipelines"
+    assert f("/pipelines/{id}/status") == "pipelines/{id}/status"
+
+
+def test_admin_all_objects_satisfies_pipeline_capabilities():
+    caps = {"admin_all_objects", "edit_datasets", "edit_spl2_datasets"}
+    assert cc.has_capability(caps, "edit_data_management_pipeline")
+    assert cc.has_capability(caps, "edit_data_management_pipeline_job")
+    assert not cc.has_capability({"admin_all_objects"}, "edit_datasets")
+
+
+def test_error_includes_the_api_message():
+    from dmx_inventory_lib.client import api_message, http_error
+    body = b'{"code":"precondition-failed","message":"Open https://stack.example/en-US/app/dmx/pipelines first"}'
+    text = http_error(412, body, "/x")
+    assert "precondition failed" in text and "API said: Open https://stack.example/en-US/app/dmx/pipelines" in text
+    assert api_message(b'{"messages":[{"type":"ERROR","text":"Not Found"}]}') == "Not Found"
+    assert api_message(b"<html>") == "" and api_message(b"[]") == ""
+
+
+def test_article_shaped_pipeline_normalizes():
+    from dmx_inventory_lib.normalize import normalize
+    raw = {"id": "abc", "name": "mask-cc", "description": "d", "runtime": "INGEST",
+           "pipelineBody": "$pipeline = | from $source | into $destination;",
+           "sourceFilters": [{"key": "sourcetype", "operator": "EQUAL", "values": ["cisco:asa"]}]}
+    rec = normalize("pipelines", raw)
+    assert rec["pipeline_spl2"] == raw["pipelineBody"] and rec["runtime"] == "INGEST"
+    assert "cisco:asa" in rec["source_filter"] and "EQUAL" in rec["source_filter"]

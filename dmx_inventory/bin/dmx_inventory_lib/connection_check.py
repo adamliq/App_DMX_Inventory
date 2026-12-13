@@ -9,7 +9,7 @@ import json
 import re
 import time
 
-from .client import HINTS, extract_items
+from .client import extract_items, http_error
 
 DOCUMENTED_CAPABILITIES = (
     ("edit_data_management_pipeline", "pipeline definitions"),
@@ -17,6 +17,26 @@ DOCUMENTED_CAPABILITIES = (
     ("edit_datasets", "destination datasets"),
     ("edit_spl2_datasets", "destination datasets"),
 )
+
+# Splunk's API walkthrough gives each pipeline capability as "<capability> OR admin_all_objects".
+CAPABILITY_ALTERNATIVES = {
+    "edit_data_management_pipeline": ("admin_all_objects",),
+    "edit_data_management_pipeline_job": ("admin_all_objects",),
+}
+# The contract lists operations under e.g. /servicesNS/{user}/{app}/dms/v1alpha1/data/...; only the part
+# after /data is appended to the real base (/servicesNS/<user>/dmx/v1/data).
+CONTRACT_DATA_PREFIX = re.compile(r"^(?:/[^/]+)*?/data(?=/|$)")
+EXPECTED_GETS = ("pipelines", "pipelines/{}", "pipelines/{}/status", "destinations")
+
+
+def contract_resource(path):
+    """'/servicesNS/{user}/{app}/dms/v1alpha1/data/pipelines/{id}' -> 'pipelines/{id}'."""
+    return CONTRACT_DATA_PREFIX.sub("", path, count=1).strip("/")
+
+
+def has_capability(caps, name):
+    return name in caps or any(alt in caps for alt in CAPABILITY_ALTERNATIVES.get(name, ()))
+
 
 # Documented minimum Splunk Cloud release per branch, and Data Management app.
 CLOUD_MINIMUMS = {
@@ -79,7 +99,7 @@ class Checker:
             return None, None, self._ms(start), "request failed: %s: %s" % (type(exc).__name__, exc)
         duration = self._ms(start)
         if status != 200:
-            return status, None, duration, "HTTP %s: %s" % (status, HINTS.get(status, "unexpected HTTP status"))
+            return status, None, duration, http_error(status, body)
         try:
             text = body.decode("utf-8") if isinstance(body, bytes) else body
             return status, json.loads(text), duration, None
@@ -128,7 +148,7 @@ def check_identity(checker):
     user = content.get("username")
     roles = content.get("roles") or []
     caps = set(content.get("capabilities") or [])
-    missing = [name for name, _ in DOCUMENTED_CAPABILITIES if name not in caps]
+    missing = [name for name, _ in DOCUMENTED_CAPABILITIES if not has_capability(caps, name)]
     detail = "user=%s roles=%s" % (user, ",".join(roles) if isinstance(roles, list) else roles)
     if missing:
         needed = sorted({what for name, what in DOCUMENTED_CAPABILITIES if name in missing})
@@ -137,6 +157,8 @@ def check_identity(checker):
         result = WARN
     else:
         detail += "; has all documented capabilities"
+        if any(name not in caps for name, _ in DOCUMENTED_CAPABILITIES):
+            detail += " (pipeline ones through admin_all_objects)"
         result = PASS
     if not user:
         return _row("identity", path, FAIL, "current-context returned no username", status, ms), None
@@ -181,10 +203,17 @@ def check_openapi(checker, path):
                     info.get("version") or "", len(payload["paths"]), len(ops), len(relevant)),
                  status, ms)]
     for op_path, op_id, summary in relevant[:MAX_LISTED_OPERATIONS]:
-        rows.append(_row("openapi_get", op_path, INFO, " - ".join(x for x in (op_id, summary) if x)))
+        rows.append(_row("openapi_get", op_path, INFO, " - ".join(
+            x for x in (op_id, summary, "call as [api] base_path + /%s" % contract_resource(op_path)) if x)))
     if len(relevant) > MAX_LISTED_OPERATIONS:
         rows.append(_row("openapi_get", "...", INFO, "%d more; download the document"
                          % (len(relevant) - MAX_LISTED_OPERATIONS)))
+    listed = {re.sub(r"\{[^}]*\}", "{}", contract_resource(op[0])) for op in ops}
+    have = [x for x in EXPECTED_GETS if x in listed]
+    lack = [x for x in EXPECTED_GETS if x not in listed]
+    rows.append(_row("openapi_coverage", path, INFO,
+                     "GET operations this app uses, in the contract: %s; not in the contract: %s"
+                     % (", ".join(have) or "none", ", ".join(lack) or "none")))
     return rows
 
 
@@ -385,7 +414,7 @@ def fetch_openapi(http_get, path):
     except Exception as exc:
         return None, None, "request failed: %s: %s" % (type(exc).__name__, exc)
     if status != 200:
-        return status, None, "HTTP %s from %s: %s" % (status, path, HINTS.get(status, "unexpected HTTP status"))
+        return status, None, http_error(status, body, path)
     text = body.decode("utf-8") if isinstance(body, bytes) else body
     try:
         spec = json.loads(text)
