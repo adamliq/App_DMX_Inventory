@@ -140,7 +140,7 @@ def destinations():
     d.token("did", "none-selected")
     q = ("| inputlookup dmx_pipelines_current_lookup | fields name destination_ids | mvexpand destination_ids "
          "| stats values(name) as used_by by destination_ids | rename destination_ids as ref "
-         "| append [| inputlookup dmx_destinations_current_lookup | eval ref=mvappend(object_id, name) "
+         "| append [| inputlookup dmx_destinations_current_lookup | eval ref=mvdedup(mvappend(object_id, name, resource_name)) "
          "| mvexpand ref | eval is_dest=1 | fields ref is_dest object_id name destination_type status last_seen] "
          "| stats values(used_by) as used_by max(is_dest) as is_dest values(object_id) as object_id "
          "values(name) as name values(destination_type) as destination_type values(status) as status "
