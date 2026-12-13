@@ -8,7 +8,7 @@ From a browser (Connection test page) it's reached through Splunk Web at
 /<locale>/splunkd/__raw/services/dmx_inventory/openapi (see web.conf).
 
 Read-only. Chooses credentials like the collector ([collector] auth, or
-?auth=auto|token|current_user). The document is passed through unchanged after checking it's OpenAPI JSON.
+?auth=auto|token|current_user). The document (JSON or YAML) is passed through unchanged after checking it has OpenAPI paths.
 """
 
 import json
@@ -21,7 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "lib"))
 sys.path.insert(0, HERE)
 
-from dmx_inventory_lib import connection_check  # noqa: E402
+from dmx_inventory_lib import connection_check, openapi_doc  # noqa: E402
 from dmx_inventory_lib.auth import AuthError, dmx_connection  # noqa: E402
 from dmx_inventory_lib.config import load_config  # noqa: E402
 from dmx_inventory_lib import splunk_adapters as sa  # noqa: E402
@@ -46,9 +46,9 @@ def _query(request):
     return {pair[0]: pair[1] for pair in query if isinstance(pair, (list, tuple)) and len(pair) == 2}
 
 
-def filename(server_name, now=None):
+def filename(server_name, now=None, fmt="json"):
     safe = re.sub(r"[^A-Za-z0-9._-]+", "-", server_name or "splunk").strip("-") or "splunk"
-    return "dmx-openapi-%s-%s.json" % (safe, time.strftime("%Y%m%d-%H%M%S", time.gmtime(now)))
+    return "dmx-openapi-%s-%s.%s" % (safe, time.strftime("%Y%m%d-%H%M%S", time.gmtime(now)), fmt)
 
 
 def handle(request, adapters=sa):
@@ -77,10 +77,11 @@ def handle(request, adapters=sa):
     if error:
         return _error(502 if status not in (401, 403, 404) else status, error)
 
-    headers = {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store",
+    fmt = openapi_doc.parse(text)[1]
+    headers = {"Content-Type": "application/%s; charset=utf-8" % fmt, "Cache-Control": "no-store",
                "X-DMX-Auth-Mode": auth_mode, "X-Content-Type-Options": "nosniff"}
     if str(query.get("download", "1")).lower() not in ("0", "false", "f", "no"):
-        headers["Content-Disposition"] = 'attachment; filename="%s"' % filename(server.get("hostname"))
+        headers["Content-Disposition"] = 'attachment; filename="%s"' % filename(server.get("hostname"), fmt=fmt)
     return {"status": 200, "payload": text, "headers": headers}
 
 

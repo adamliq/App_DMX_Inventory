@@ -1,0 +1,48 @@
+# Synthetic test fixture in the shape Splunk describes: YAML, DMS-relative paths.
+openapi: 3.0.3
+info:
+  title: "Data Management Service (synthetic test fixture)"
+  version: v1alpha1
+  description: |
+    paths: are not here
+    /not/a/path:
+servers:
+  - url: /
+paths:
+  /servicesNS/{user}/{app}/dms/v1alpha1/data/pipelines:
+    get:
+      operationId: listPipelines
+      summary: List pipelines
+      parameters:
+        - name: count
+          in: query
+      responses:
+        '200':
+          description: The list of pipelines
+    post:
+      operationId: createPipeline
+      summary: Create pipeline
+  "/servicesNS/{user}/{app}/dms/v1alpha1/data/pipelines/{pipelineId}":
+    get:
+      summary: 'Get pipeline'
+      operationId: getPipeline
+    delete:
+      operationId: deletePipeline
+  /servicesNS/{user}/{app}/dms/v1alpha1/data/pipelines/{pipelineId}/status:
+    get:
+      operationId: getPipelineStatus
+      summary: Get pipeline deployment status
+  /servicesNS/{user}/{app}/dms/v1alpha1/data/pipelines/{pipelineId}/apply:
+    post:
+      operationId: applyPipeline
+  /servicesNS/{user}/{app}/dms/v1alpha1/data/destinations:
+    get:
+      operationId: listDestinations
+      summary: List destinations
+  /servicesNS/{user}/{app}/dms/v1alpha1/data/sourcetypes/sync:
+    post:
+      operationId: syncSourcetypes
+components:
+  schemas:
+    Pipeline:
+      type: object

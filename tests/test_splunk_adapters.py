@@ -123,6 +123,8 @@ class FakeSplunkd(BaseHTTPRequestHandler):
         if path == "/servicesNS/svc_dmx/dmx/openapi/v1":
             if st.get("openapi") is None:
                 return self._send(404, b'{"messages":[{"type":"ERROR","text":"Not Found"}]}')
+            if isinstance(st["openapi"], str):  # YAML, sent verbatim
+                return self._send(200, st["openapi"].encode(), "application/yaml")
             return self._send(200, json.dumps(st["openapi"]).encode())
         if path == "/services/apps/local/dmx":
             return self._send(200, json.dumps({"entry": [{"name": "dmx", "content": {

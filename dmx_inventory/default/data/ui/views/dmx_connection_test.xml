@@ -61,7 +61,7 @@
         on this stack. Use them to compare with the
         results above, or if the download buttons fail. They open in a new tab; use <i>Save as</i> to keep a file.</p>
         <p>
-          <a class="btn btn-primary" href="/$env:locale$/splunkd/__raw/servicesNS/$env:user|u$/dmx/openapi/v1" target="_blank" download="dmx-openapi.json">OpenAPI document (direct)</a>
+          <a class="btn btn-primary" href="/$env:locale$/splunkd/__raw/servicesNS/$env:user|u$/dmx/openapi/v1" target="_blank" download="dmx-openapi.yaml">OpenAPI document (direct)</a>
           &#160;
           <a class="btn" href="/$env:locale$/splunkd/__raw/servicesNS/$env:user|u$/dmx/v1/data/pipelines?output_mode=json&amp;offset=0&amp;count=5" target="_blank">Pipelines (first 5)</a>
           &#160;
@@ -99,13 +99,13 @@
           &#160;
           <a class="btn" href="https://$mgmt_host|u$:8089/services/dmx_inventory/openapi?output_mode=json&amp;auth=current_user" target="_blank">App download (8089)</a>
         </p>
-        <p>With a token (input hidden, nothing saved to history):</p>
+        <p>With a token (input hidden, nothing saved to history). Splunk documents the document as YAML; the app's download buttons name the file .yaml or .json to match what the stack returns:</p>
         <pre>$$t = Read-Host 'Splunk token' -AsSecureString
-Invoke-WebRequest -UseBasicParsing -OutFile openapi.json `
+Invoke-WebRequest -UseBasicParsing -OutFile openapi.yaml `
   -Headers @{ Authorization = 'Bearer ' + [Net.NetworkCredential]::new('', $$t).Password } `
   -Uri 'https://$mgmt_host$:8089/servicesNS/$env:user$/dmx/openapi/v1'</pre>
         <pre>read -rs SPLUNK_TOKEN; export SPLUNK_TOKEN
-curl -H "Authorization: Bearer $$SPLUNK_TOKEN" -o openapi.json \
+curl -H "Authorization: Bearer $$SPLUNK_TOKEN" -H "Accept: application/yaml" -o openapi.yaml \
   "https://$mgmt_host$:8089/servicesNS/$env:user$/dmx/openapi/v1"</pre>
         <p>Or run <code>scripts/phase0_probe.ps1 -Stack $mgmt_host$</code>, which uses port 8089.</p>
       </html>

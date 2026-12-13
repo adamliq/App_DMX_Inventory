@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.11.2 built (field names, paging and contract paths from Splunk's API walkthrough), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
+| **Status** | v0.11.3 built (field names, paging and contract paths from Splunk's API walkthrough), aligned with the DMX API handover of 4 Dec 2026; not yet run on a stack. See §14 and §15 |
 | **Date** | 2026-11-09 |
 | **Source** | *Splunk Cloud Ingest Processor (DMX): Inventory & App Integration Handover*; *Splunk Cloud Ingest Processor pipeline inventory* (engineering handover, 4 Dec 2026) |
 | **Target platform** | Splunk Cloud Platform, **Victoria experience**, with **Ingest Processor** enabled, **clustered search heads** (all confirmed) |
@@ -681,8 +681,24 @@ which supports the "my user" mode.
 
 `kind` already mapped to `destination_type`.
 
-**Still open.** The *Get pipeline* and OpenAPI reference pages (the PDFs
-sent were blank). Whether a pipeline's `destinationId` is the
+### v0.11.3: the *Get the DMS public OpenAPI document* reference
+
+**What the page shows.** `GET .../dmx/openapi/v1` returns the DMS-generated
+specification verbatim as a string, requested with `Accept:
+application/yaml`, cached in the app for one hour. Its paths are
+DMS-relative (matches the prefix handling added in v0.11.0). Responses:
+200, 401, 403, 500, 502, 503.
+
+| Change | Detail |
+|---|---|
+| YAML contract | The connection test, the download endpoint and the PowerShell probe required JSON and would have failed the `openapi` check or refused the download. They now accept YAML. Splunk's Python and PowerShell have no YAML parser, so a line scan extracts the version, title and each path's operations; the document itself is passed on unchanged |
+| Download | The file is named `.yaml` or `.json` and served with the matching content type |
+| Probes | `phase0_probe.ps1` saves `openapi.yaml` or `openapi.json`; `phase0_probe.sh` lists the paths of a YAML document |
+
+The app doesn't send `Accept: application/yaml` itself. If the stack
+refuses the request without it (HTTP 406), that needs a follow-up.
+
+**Still open.** The *Get pipeline* reference page (the PDF sent was blank). Whether a pipeline's `destinationId` is the
 destination's `id` or its `resourceName` is not stated; the join accepts
 either. `createdBy`, `createdAt` and `publishedAt` are kept in the raw
 event but have no lookup column.

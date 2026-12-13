@@ -9,6 +9,7 @@ import json
 import re
 import time
 
+from . import openapi_doc
 from .client import extract_items, http_error
 
 DOCUMENTED_CAPABILITIES = (
@@ -89,6 +90,18 @@ class Checker:
     def __init__(self, http_get, clock=time.monotonic):
         self._get = http_get
         self._clock = clock
+
+    def get_text(self, path, params=None):
+        """Return (status, text_or_None, duration_ms, error_or_None)."""
+        start = self._clock()
+        try:
+            status, body = self._get(path, dict(params or {}))
+        except Exception as exc:
+            return None, None, self._ms(start), "request failed: %s: %s" % (type(exc).__name__, exc)
+        duration = self._ms(start)
+        if status != 200:
+            return status, None, duration, http_error(status, body)
+        return status, body.decode("utf-8", "replace") if isinstance(body, bytes) else body, duration, None
 
     def get_json(self, path, params=None):
         """Return (status, payload_or_None, duration_ms, error_or_None)."""
@@ -189,17 +202,18 @@ def check_dmx_app(checker, app):
 
 
 def check_openapi(checker, path):
-    status, payload, ms, error = checker.get_json(path)
+    status, text, ms, error = checker.get_text(path)
     if error:
         return [_row("openapi", path, FAIL, error, status, ms)]
-    if not isinstance(payload, dict) or not isinstance(payload.get("paths"), dict):
-        return [_row("openapi", path, FAIL, "response has no OpenAPI 'paths'", status, ms)]
+    payload, fmt = openapi_doc.parse(text)
+    if payload is None:
+        return [_row("openapi", path, FAIL, "response (%s) has no OpenAPI 'paths'" % fmt, status, ms)]
     info = payload.get("info") or {}
     ops = get_operations(payload)
     relevant = [op for op in ops if RELEVANT_OPERATION.search("%s %s" % (op[0], op[2]))]
     rows = [_row("openapi", path, PASS,
-                 "OpenAPI %s, %s %s: %d paths, %d GET operations (%d for pipelines, destinations, jobs or status)"
-                 % (payload.get("openapi") or payload.get("swagger") or "?", info.get("title") or "untitled",
+                 "OpenAPI %s (%s), %s %s: %d paths, %d GET operations (%d for pipelines, destinations, jobs or status)"
+                 % (payload.get("openapi") or payload.get("swagger") or "?", fmt, info.get("title") or "untitled",
                     info.get("version") or "", len(payload["paths"]), len(ops), len(relevant)),
                  status, ms)]
     for op_path, op_id, summary in relevant[:MAX_LISTED_OPERATIONS]:
@@ -408,7 +422,7 @@ def run_method_checks(clients, config, types, clock=time.monotonic):
 
 
 def fetch_openapi(http_get, path):
-    """Return (status, text, error) for the OpenAPI document, validated as JSON with paths."""
+    """Return (status, text, error) for the OpenAPI document (JSON or YAML), checked to have paths."""
     try:
         status, body = http_get(path, {})
     except Exception as exc:
@@ -416,10 +430,7 @@ def fetch_openapi(http_get, path):
     if status != 200:
         return status, None, http_error(status, body, path)
     text = body.decode("utf-8") if isinstance(body, bytes) else body
-    try:
-        spec = json.loads(text)
-    except ValueError as exc:
-        return status, None, "%s didn't return JSON: %s" % (path, exc)
-    if not isinstance(spec, dict) or not isinstance(spec.get("paths"), dict):
-        return status, None, "%s returned JSON without OpenAPI 'paths'" % path
+    spec, fmt = openapi_doc.parse(text)
+    if spec is None:
+        return status, None, "%s returned %s without OpenAPI 'paths'" % (path, fmt.upper())
     return status, text, None
