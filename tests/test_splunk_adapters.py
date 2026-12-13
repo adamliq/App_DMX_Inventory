@@ -111,6 +111,15 @@ class FakeSplunkd(BaseHTTPRequestHandler):
             entries = [(s, NS + "configs/conf-dmx_inventory/" + s, dict(v, **{"eai:appName": "dmx_inventory"}))
                        for s, v in st["conf"].items()]
             return self._send(200, atom(entries), "text/xml")
+        if path == "/services/authorization/tokens" and method == "POST":
+            if self.headers.get("Authorization") != "Splunk SK" or st.get("jwt_disabled"):
+                return self._send(400, b'{"messages":[{"type":"ERROR","text":"Token authentication is disabled"}]}')
+            st.setdefault("jwt_created", []).append(parse_qs(self._body().decode()))
+            return self._send(201, json.dumps({"entry": [{"name": "tokens", "content": {
+                "id": "tok-1", "token": "DMXTOKEN"}}]}).encode())
+        if path == "/services/authorization/tokens/svc_dmx" and method == "DELETE":
+            st.setdefault("jwt_revoked", []).append(query.get("id"))
+            return self._send(200, b"{}")
         if path == "/services/collector/raw":
             if self.headers.get("Authorization") != "Splunk HECTOKEN":
                 return self._send(403, b'{"text":"Invalid token","code":4}')

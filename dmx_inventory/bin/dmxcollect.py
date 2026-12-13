@@ -6,6 +6,7 @@ Usage:
     | dmxcollect types="pipelines"       limit to some types
     | dmxcollect dry_run=t               fetch and show normalized objects; write nothing
     | dmxcollect auth=current_user       call DMX as yourself, not the stored token
+    | dmxcollect auth=jwt                create a short-lived token for yourself, use it, delete it
 """
 
 import json
@@ -22,6 +23,7 @@ from splunklib.searchcommands import (  # noqa: E402
 
 from dmx_inventory_lib import collector  # noqa: E402
 from dmx_inventory_lib import methods  # noqa: E402
+from dmx_inventory_lib.auth import release as release_auth  # noqa: E402
 from dmx_inventory_lib.auth import MODES, SERVICE_ACCOUNT, AuthError, dmx_connection, parse_mode  # noqa: E402
 from dmx_inventory_lib.client import DmxClient  # noqa: E402
 from dmx_inventory_lib.config import load_config  # noqa: E402
@@ -47,11 +49,12 @@ class DmxCollectCommand(GeneratingCommand):
     dry_run = Option(require=False, default=False, validate=validators.Boolean(),
                      doc="Fetch and display only; write no events and no KV store changes.")
     auth = Option(require=False, default=None, validate=validators.Set(*MODES),
-                  doc="auto, token or current_user (default: [collector] auth).")
+                  doc="auto, token, current_user or jwt (default: [collector] auth).")
 
     def generate(self):
         info = self.metadata.searchinfo
         session_key, splunkd_uri = info.session_key, info.splunkd_uri
+        dmx = None
         try:
             local = sa.connect(splunkd_uri, session_key=session_key)
             config = load_config(local)
@@ -87,6 +90,8 @@ class DmxCollectCommand(GeneratingCommand):
         except Exception as exc:  # report, don't hide
             self.logger.error("dmxcollect failed: %s", traceback.format_exc())
             yield {"object_type": "all", "status": "error", "error": "%s: %s" % (type(exc).__name__, exc)}
+        finally:
+            release_auth(dmx)  # deletes the token created for auth=jwt
 
 
     def _choose(self, local, dmx, auth_mode, config, types):

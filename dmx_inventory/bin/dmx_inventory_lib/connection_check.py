@@ -338,7 +338,7 @@ def run_checks(http_get, config, auth_mode, types, include_openapi=True, clock=t
 # username is documented; the others are tested because they'd remove the
 # need to resolve it.
 CONTEXTS = (("user", None), ("nobody", "nobody"), ("wildcard", "-"))
-AUTH_LABELS = {"service_account_token": "token", "current_user": "session"}
+AUTH_LABELS = {"service_account_token": "token", "current_user": "session", "generated_jwt": "jwt"}
 DOCUMENTED_METHOD = ("service_account_token", "user")
 
 
@@ -357,7 +357,7 @@ def _contexts(config, user):
 
 def _settings(config, auth_mode, context, value):
     """Settings that make the collector use this method."""
-    auth = "token" if auth_mode == "service_account_token" else "current_user"
+    auth = {"service_account_token": "token", "generated_jwt": "jwt"}.get(auth_mode, "current_user")
     parts = ["[collector] auth = %s" % auth]
     if context in ("nobody", "wildcard"):
         for key in ("base_path", "openapi_path"):

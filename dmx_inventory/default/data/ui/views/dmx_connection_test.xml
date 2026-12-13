@@ -1,12 +1,13 @@
 <form version="1.1" theme="light">
   <label>Connection test</label>
-  <description>Admin-only. Test every way of reaching the Data Management Service API and every collection method, and download the OpenAPI document. Read-only: only GET requests, nothing is written.</description>
+  <description>Admin-only. Test every way of reaching the Data Management Service API and every collection method, and download the OpenAPI document. Read-only: only GET requests, nothing is written. The exception is "Generated token (JWT)", which creates a short-lived authentication token for your user and deletes it when the test ends.</description>
   <fieldset submitButton="true" autoRun="false">
     <input type="radio" token="check_auth" searchWhenChanged="false">
       <label>Run as</label>
       <choice value="current_user">My user</choice>
       <choice value="auto">Stored token if there is one, else my user</choice>
       <choice value="token">Stored token only</choice>
+      <choice value="jwt">Generated token (JWT) for my user</choice>
       <default>current_user</default>
     </input>
     <input type="checkbox" token="check_types" searchWhenChanged="false">

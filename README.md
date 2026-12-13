@@ -94,9 +94,9 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
 2. **Create the role** `dmx_inventory_user` (inherits `user`, search access to
    `dmx_inventory`) for people who should see the dashboards.
 3. **Upload the app.** The ready-built package is
-   [`releases/dmx_inventory-0.11.4.spl`](releases/dmx_inventory-0.11.4.spl):
+   [`releases/dmx_inventory-0.12.0.spl`](releases/dmx_inventory-0.12.0.spl):
    ```bash
-   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.11.4.spl
+   acs apps install private --acs-legal-ack Y --app-package releases/dmx_inventory-0.12.0.spl
    ```
    or *Apps > Manage Apps > Upload app*. Upload runs Splunk's vetting.
 4. **Optional: store a service-account token.** There's no compulsory setup:
@@ -118,6 +118,11 @@ Scheduled search "DMX Inventory - Collect" (every 15 min, one SHC member per run
    Connection test page, or `[collector] auth` in `dmx_inventory.conf`:
    - `auto` (default): the stored token if there is one, otherwise your user;
    - `current_user`: always your user, and the stored token isn't read;
+   - `jwt`: the app creates a short-lived Splunk authentication token (a JWT)
+     for your user, calls the API with it as a bearer token, and deletes it
+     when the run ends. Nothing is stored. Needs token authentication enabled
+     and `edit_tokens_own`. The token lives at most `[collector]
+     jwt_ttl_minutes` (15) if the delete fails;
    - `token`: the stored token only.
 
    A scheduled search runs as its owner. To schedule collection as your user
@@ -316,6 +321,7 @@ it found. Add the shape in `bin/dmx_inventory_lib/client.py`, and add a real
 | `\| dmxcollect types="pipelines"` | Limit to some of `pipelines,destinations` (`datasets` if configured) |
 | `\| dmxcheck` | Connection test; one row per check, writes nothing |
 | `\| dmxcollect auth=current_user` / `\| dmxcheck auth=current_user` | Run as yourself, ignoring any stored token |
+| `\| dmxcollect auth=jwt` / `\| dmxcheck auth=jwt` | Create a short-lived token for yourself, use it as the bearer, delete it |
 | `<search> \| dmxingest object_type=pipelines` | Collect from the rows of any search (`dry_run=t`, `allow_empty=t`) |
 | `\| dmxcheck methods=t` | Also try every method (token and session, each user context) and recommend settings |
 | `\| dmxcheck types="pipelines" openapi=f` | Test only some list endpoints, skip the OpenAPI document |
@@ -330,7 +336,7 @@ pip install -r requirements-dev.txt
 pytest -q tests                        # no Splunk needed; probe tests need pwsh
 python3 tools/build_dashboards.py      # regenerate Dashboard Studio views
 python3 tools/package.py              # rebuild releases/dmx_inventory-<version>.spl
-splunk-appinspect inspect releases/dmx_inventory-0.11.4.spl --mode precert --included-tags cloud
+splunk-appinspect inspect releases/dmx_inventory-0.12.0.spl --mode precert --included-tags cloud
 ```
 
 Tests cover parsing, secret scrubbing, diffing, the lock, the chunked

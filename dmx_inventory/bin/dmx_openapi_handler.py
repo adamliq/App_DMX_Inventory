@@ -8,7 +8,7 @@ From a browser (Connection test page) it's reached through Splunk Web at
 /<locale>/splunkd/__raw/services/dmx_inventory/openapi (see web.conf).
 
 Read-only. Chooses credentials like the collector ([collector] auth, or
-?auth=auto|token|current_user). The document (JSON or YAML) is passed through unchanged after checking it has OpenAPI paths.
+?auth=auto|token|current_user|jwt). The document (JSON or YAML) is passed through unchanged after checking it has OpenAPI paths.
 """
 
 import json
@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "lib"))
 sys.path.insert(0, HERE)
 
 from dmx_inventory_lib import connection_check, openapi_doc  # noqa: E402
-from dmx_inventory_lib.auth import AuthError, dmx_connection  # noqa: E402
+from dmx_inventory_lib.auth import AuthError, dmx_connection, release  # noqa: E402
 from dmx_inventory_lib.config import load_config  # noqa: E402
 from dmx_inventory_lib import splunk_adapters as sa  # noqa: E402
 
@@ -62,6 +62,7 @@ def handle(request, adapters=sa):
     server = request.get("server") or {}
     rest_uri = server.get("rest_uri") or "https://127.0.0.1:8089"
     query = _query(request)
+    dmx = None
     try:
         local = adapters.connect(rest_uri, session_key=session.get("authtoken"))
         config = load_config(local)
@@ -74,6 +75,8 @@ def handle(request, adapters=sa):
         status, text, error = connection_check.fetch_openapi(adapters.make_http_get(dmx), path)
     except Exception as exc:  # never leak a traceback with request data to the browser
         return _error(500, "%s: %s" % (type(exc).__name__, exc))
+    finally:
+        release(dmx)  # deletes the token created for ?auth=jwt
     if error:
         return _error(502 if status not in (401, 403, 404) else status, error)
 

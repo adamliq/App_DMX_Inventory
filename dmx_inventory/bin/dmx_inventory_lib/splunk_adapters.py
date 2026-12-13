@@ -1,7 +1,7 @@
 """Thin adapters between the collector and splunklib. Not unit-tested; keep small."""
 
 import json
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from splunklib import binding, client
 
@@ -59,6 +59,25 @@ def make_submit(service, index):
         service.post("/services/receivers/simple", body=body, index=index,
                      sourcetype=sourcetype, source="dmxcollect")
     return submit
+
+
+TOKENS_PATH = "/services/authorization/tokens"
+
+
+def create_jwt(service, username, ttl_minutes, audience=APP_NAME):
+    """Create a short-lived Splunk authentication token (a JWT) for ``username``. Returns (token, id).
+
+    Needs token authentication enabled on the stack and, for the caller,
+    edit_tokens_own (or edit_tokens_all).
+    """
+    response = service.post(TOKENS_PATH, name=username, audience=audience,
+                            expires_on="+%dm" % ttl_minutes, output_mode="json")
+    content = json.loads(response.body.read())["entry"][0]["content"]
+    return content["token"], content.get("id")
+
+
+def revoke_jwt(service, username, token_id):
+    service.delete("%s/%s" % (TOKENS_PATH, quote(username, safe="")), id=token_id, output_mode="json")
 
 
 def read_token(service, realm, name):
